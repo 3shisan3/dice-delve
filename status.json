@@ -3,11 +3,11 @@
   "name": "骰子地牢",
   "phase": "P0",
   "milestone": "项目初始化",
-  "repo": "",
-  "url": "",
-  "deploy_status": "local",
+  "repo": "https://github.com/3shisan3/dice-delve",
+  "url": "https://3shisan3.github.io/dice-delve/",
+  "deploy_status": "live",
   "next_step": "P0 可玩骨架",
   "blocked": false,
   "blocked_reason": "",
-  "updated_at": "2026-12-07"
+  "updated_at": "2026-12-07T21:42:16+08:00"
 }
