@@ -2,90 +2,131 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>骰子地牢 — 施工中</title>
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #0f172a;
-      --card: #1e293b;
-      --border: #334155;
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-    }
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-    body {
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      background: radial-gradient(circle at top, #1e293b 0%, var(--bg) 70%);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-      line-height: 1.6;
-    }
-    .card {
-      width: 100%;
-      max-width: 520px;
-      padding: 32px 28px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
-      text-align: center;
-    }
-    .badge {
-      display: inline-block;
-      margin-bottom: 14px;
-      padding: 4px 12px;
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.06em;
-      color: var(--accent);
-      background: rgba(56, 189, 248, 0.12);
-      border: 1px solid rgba(56, 189, 248, 0.3);
-      border-radius: 999px;
-    }
-    h1 {
-      font-size: 28px;
-      margin-bottom: 12px;
-    }
-    .desc {
-      color: #cbd5e1;
-      font-size: 15px;
-      margin-bottom: 20px;
-    }
-    .notice {
-      padding: 14px 16px;
-      background: rgba(15, 23, 42, 0.65);
-      border: 1px dashed var(--border);
-      border-radius: 10px;
-      color: var(--muted);
-      font-size: 13px;
-      text-align: left;
-    }
-    .meta {
-      margin-top: 20px;
-      font-size: 12px;
-      color: var(--muted);
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>骰子地牢 — 符文连携肉鸽构筑</title>
+  <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
-  <main class="card">
-    <span class="badge">P0 准备中</span>
-    <h1>骰子地牢 施工中</h1>
-    <p class="desc">骰子肉鸽构筑：把骰子嵌进符文石板，邻接连携触发加成，三层地牢十五场战斗加遗物与石板构筑</p>
-    <div class="notice">
-      当前页面为项目初始化占位页，用于验证仓库与 GitHub Pages 部署链路；后续将在 <strong>P0 可玩骨架</strong> 阶段被真实游戏页面与入口逻辑替换。
+  <div class="app-shell">
+    <!-- 顶部状态栏 -->
+    <header class="hud-bar">
+      <div class="hud-stats">
+        <span class="hud-pill floor" id="hudProgress">1层 · 1/5战</span>
+        <span class="hud-pill score">分数 <strong id="score">0</strong></span>
+        <span class="hud-pill hp" id="hudHp">♥ 42/42</span>
+        <span class="hud-pill" id="hudTurn">回合 1</span>
+      </div>
+      <div class="hud-actions">
+        <button class="icon-btn" id="btnRestartTop" title="重新开始">↻ 重开</button>
+      </div>
+    </header>
+
+    <!-- 主对局区（竖屏单列 / 横屏双栏） -->
+    <main class="game-main" id="gameMain">
+      <!-- 战斗舞台 Canvas -->
+      <section class="arena-wrap area-arena">
+        <canvas id="arenaCanvas" aria-label="战斗舞台"></canvas>
+      </section>
+
+      <!-- 实时连携与输出预览 -->
+      <section class="preview-bar area-preview">
+        <div class="preview-metrics" id="previewMetrics">
+          <span class="metric dmg">⚔️ 伤害 <strong id="pvDmg">0</strong></span>
+          <span class="metric shd">🛡️ 护盾 <strong id="pvShd">0</strong></span>
+          <span class="metric psn hidden" id="pvPsnWrap">☠️ 毒 <strong id="pvPsn">0</strong></span>
+          <span class="metric heal hidden" id="pvHealWrap">💚 回血 <strong id="pvHeal">0</strong></span>
+          <span class="metric link" id="pvLink">⚡ 连携 ×0</span>
+        </div>
+        <div class="combat-log" id="combatLog">把骰子嵌进相邻石板，触发连携加成！</div>
+      </section>
+
+      <!-- 3x3 符文石板棋盘 -->
+      <section class="board-section area-board">
+        <div class="install-banner hidden" id="installBanner">
+          <span id="installBannerText">点击任意格子安装新石板</span>
+          <button class="icon-btn" id="btnCancelInstall">取消</button>
+        </div>
+        <div class="board-frame" id="boardFrame">
+          <div class="board-grid" id="boardGrid"></div>
+          <svg class="synergy-svg" id="synergySvg" viewBox="0 0 300 300" preserveAspectRatio="none"></svg>
+        </div>
+      </section>
+
+      <!-- 骰子托盘与操作栏 -->
+      <section class="controls-panel area-controls">
+        <div class="dice-tray" id="diceTray"></div>
+        <div class="action-row">
+          <button class="btn-secondary" id="btnReroll">🎲 重掷 (<span id="rerollCount">2</span>)</button>
+          <button class="btn-primary" id="btnResolve">⚡ 发动符文</button>
+        </div>
+        <div class="relic-bar" id="relicBar"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 开始界面 -->
+  <div class="overlay" id="overlayStart">
+    <div class="modal-card">
+      <span class="modal-badge">符文连携 · 骰子肉鸽</span>
+      <h1 class="modal-title">🎲 骰子地牢</h1>
+      <p class="modal-sub">将每回合掷出的骰子嵌入 3×3 符文石板，利用<strong>邻接连携</strong>打出爆发伤害与护盾，闯过苔石地窟 5 场战斗与守卫领主！</p>
+      <div class="synergy-tips">
+        <div class="tip-box">
+          <strong>✨ 同点共振 (+3)</strong>
+          上下左右相邻嵌入相同点数骰子，双方效果各 +3！
+        </div>
+        <div class="tip-box">
+          <strong>🌊 顺子导流 (+2 / +1盾)</strong>
+          相邻骰子点数相差 1（如 3 与 4），双方 +2 且额外 +1 盾！
+        </div>
+        <div class="tip-box">
+          <strong>💠 石板光环</strong>
+          共鸣棱镜 / 炽热增幅 / 汲魂圣板为相邻已嵌格提供强力加成。
+        </div>
+        <div class="tip-box">
+          <strong>🎮 便捷操作</strong>
+          点骰子再点石板（或直接拖拽）；键盘 1-5 选骰、方向键移动、回车发动。
+        </div>
+      </div>
+      <button class="btn-primary" id="btnStart">⚔️ 踏入地牢</button>
     </div>
-    <p class="meta">项目 ID：dice-delve · 技术栈：HTML5 / Canvas / 待定 · 初始化日期：2026-12-07</p>
-  </main>
+  </div>
+
+  <!-- 战后构筑奖励界面 -->
+  <div class="overlay hidden" id="overlayReward">
+    <div class="modal-card">
+      <span class="modal-badge" id="rewardBadge">战斗胜利</span>
+      <h2 class="modal-title" id="rewardTitle">选择构筑奖励</h2>
+      <p class="modal-sub" id="rewardSub">强化你的符文棋盘或获取地牢遗物，迎接下一位强敌。</p>
+      <div class="reward-list" id="rewardList"></div>
+      <button class="btn-secondary" id="btnSkipReward">跳过并进入下一战</button>
+    </div>
+  </div>
+
+  <!-- 胜利 / 失败结算界面 -->
+  <div class="overlay hidden" id="overlayEnd">
+    <div class="modal-card">
+      <span class="modal-badge" id="endBadge">挑战结束</span>
+      <h2 class="modal-title" id="endTitle">地牢探索结束</h2>
+      <p class="modal-sub" id="endSub"></p>
+      <div class="summary-grid">
+        <div class="summary-box">
+          <div class="k">最终得分</div>
+          <div class="v" id="endScore">0</div>
+        </div>
+        <div class="summary-box">
+          <div class="k">击破敌人数</div>
+          <div class="v" id="endWins">0</div>
+        </div>
+        <div class="summary-box">
+          <div class="k">触发连携</div>
+          <div class="v" id="endLinks">0</div>
+        </div>
+      </div>
+      <button class="btn-primary" id="btnPlayAgain">↻ 再来一局</button>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
 </body>
 </html>
