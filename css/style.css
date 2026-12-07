@@ -106,6 +106,11 @@ button:disabled {
   border-color: rgba(251, 191, 36, 0.35);
 }
 
+.hud-pill.best {
+  color: var(--violet);
+  border-color: rgba(192, 132, 252, 0.32);
+}
+
 .hud-pill.hp {
   color: #fca5a5;
 }
@@ -113,16 +118,16 @@ button:disabled {
 .hud-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
 .icon-btn {
-  min-width: 38px;
-  min-height: 36px;
-  padding: 0 10px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 7px;
   border-radius: 9px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   background: rgba(30, 41, 59, 0.9);
   border: 1px solid var(--border-hi);
@@ -130,8 +135,21 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   transition: transform 0.1s, border-color 0.15s, background 0.15s;
+}
+
+.icon-btn.mini {
+  min-width: auto;
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.icon-btn.muted-on {
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fca5a5;
 }
 
 .icon-btn:hover:not(:disabled) {
@@ -545,18 +563,158 @@ button:disabled {
   color: #e9d5ff;
 }
 
-.install-banner {
-  padding: 8px 12px;
+.install-banner,
+.coach-banner {
+  width: min(358px, 100%);
+  padding: 7px 10px;
   border-radius: 10px;
-  background: rgba(251, 191, 36, 0.16);
-  border: 1px solid rgba(251, 191, 36, 0.55);
-  color: #fef08a;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.install-banner {
+  background: rgba(251, 191, 36, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #fef08a;
+}
+
+.coach-banner {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #e0f2fe;
+}
+
+.slate-cell.forge-hot::after {
+  content: '🔥+2';
+  position: absolute;
+  bottom: 2px;
+  right: 3px;
+  font-size: 9px;
+  font-weight: 800;
+  color: #fb923c;
+  opacity: 0.9;
+}
+
+.modal-card.compact {
+  max-width: 360px;
+}
+
+.meta-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.meta-strip strong {
+  color: var(--gold);
+}
+
+.diff-picker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.diff-btn {
+  min-height: 38px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 800;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1.5px solid var(--border);
+  color: #cbd5e1;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.diff-btn.active {
+  border-color: var(--gold);
+  background: rgba(251, 191, 36, 0.18);
+  color: #fef08a;
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.28);
+}
+
+.diff-desc {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: -6px;
+}
+
+.modal-btn-row {
+  display: grid;
+  grid-template-columns: 0.9fr 1.3fr;
+  gap: 8px;
+}
+
+.pause-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+
+.guide-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: #e2e8f0;
+}
+
+.step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--gold);
+  color: #0b0f19;
+  font-size: 12px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.guide-keys {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(30, 41, 59, 0.65);
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.guide-keys code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.9);
+  color: #fef08a;
+  font-family: ui-monospace, Consolas, monospace;
 }
 
 /* 浮层：开始 / 奖励 / 胜负结算 */
@@ -823,6 +981,9 @@ button:disabled {
     height: 100%;
     justify-content: center;
   }
+  .coach-banner {
+    display: none;
+  }
   .board-frame {
     width: min(326px, calc(100dvh - 54px));
     height: min(326px, calc(100dvh - 54px));
@@ -860,8 +1021,18 @@ button:disabled {
     padding: 6px 8px 8px;
     gap: 6px;
   }
+  .hud-bar {
+    padding: 5px 7px;
+  }
+  .hud-pill {
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+  .hud-pill.turn {
+    display: none;
+  }
   .arena-wrap {
-    height: 162px;
+    height: 158px;
   }
   .board-frame {
     width: min(344px, 100%);

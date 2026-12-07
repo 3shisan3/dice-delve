@@ -26,8 +26,9 @@ export function getNeighbors(idx) {
  * @param {Array<{type:string, level:number}|null>} board 长度 9
  * @param {Array<{id:string, value:number}|null>} placedDice 长度 9
  * @param {string[]} relics 遗物 ID 列表
+ * @param {number} floor 当前地牢层数 (1..3)
  */
-export function evaluateBoard(board, placedDice, relics = []) {
+export function evaluateBoard(board, placedDice, relics = [], floor = 1) {
   const hasRelic = (id) => relics.includes(id);
 
   // 每个格子的基础输出与加成记录
@@ -229,6 +230,13 @@ export function evaluateBoard(board, placedDice, relics = []) {
     }
   }
 
+  // 2.5 地牢层级场地规则
+  if (floor === 2 && cells[4].active) {
+    applyPrimaryBonus(cells[4], 2);
+    cells[4].bonus += 2;
+    cells[4].tags.push('锻炉+2');
+  }
+
   let totalDamage = 0;
   let totalShield = seqBonusShield;
   let totalPoison = 0;
@@ -247,7 +255,8 @@ export function evaluateBoard(board, placedDice, relics = []) {
   }
 
   const linkCount = links.length;
-  const synergyBonusDamage = hasRelic('synergy_core') ? linkCount * 2 : 0;
+  const floorVoidBonus = floor === 3 ? linkCount : 0;
+  const synergyBonusDamage = (hasRelic('synergy_core') ? linkCount * 2 : 0) + floorVoidBonus;
   totalDamage += synergyBonusDamage;
 
   return {

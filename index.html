@@ -11,13 +11,17 @@
     <!-- 顶部状态栏 -->
     <header class="hud-bar">
       <div class="hud-stats">
-        <span class="hud-pill floor" id="hudProgress">1层 · 1/5战</span>
-        <span class="hud-pill score">分数 <strong id="score">0</strong></span>
-        <span class="hud-pill hp" id="hudHp">♥ 42/42</span>
-        <span class="hud-pill" id="hudTurn">回合 1</span>
+        <span class="hud-pill floor" id="hudProgress">1/3层 · 1/5</span>
+        <span class="hud-pill score">分 <strong id="score">0</strong></span>
+        <span class="hud-pill best">最 <strong id="bestScore">0</strong></span>
+        <span class="hud-pill hp" id="hudHp">♥ 44/44</span>
+        <span class="hud-pill turn" id="hudTurn">回 1</span>
       </div>
       <div class="hud-actions">
-        <button class="icon-btn" id="btnRestartTop" title="重新开始">↻ 重开</button>
+        <button class="icon-btn" id="btnGuide" title="玩法规则 (H)" aria-label="规则">❓</button>
+        <button class="icon-btn" id="btnMute" title="静音切换 (M)" aria-label="静音">🔊</button>
+        <button class="icon-btn" id="btnPause" title="暂停游戏 (P)" aria-label="暂停">⏸</button>
+        <button class="icon-btn" id="btnRestartTop" title="重新开始" aria-label="重开">↻</button>
       </div>
     </header>
 
@@ -31,10 +35,10 @@
       <!-- 实时连携与输出预览 -->
       <section class="preview-bar area-preview">
         <div class="preview-metrics" id="previewMetrics">
-          <span class="metric dmg">⚔️ 伤害 <strong id="pvDmg">0</strong></span>
-          <span class="metric shd">🛡️ 护盾 <strong id="pvShd">0</strong></span>
-          <span class="metric psn hidden" id="pvPsnWrap">☠️ 毒 <strong id="pvPsn">0</strong></span>
-          <span class="metric heal hidden" id="pvHealWrap">💚 回血 <strong id="pvHeal">0</strong></span>
+          <span class="metric dmg">⚔️ <strong id="pvDmg">0</strong></span>
+          <span class="metric shd">🛡️ <strong id="pvShd">0</strong></span>
+          <span class="metric psn hidden" id="pvPsnWrap">☠️ <strong id="pvPsn">0</strong></span>
+          <span class="metric heal hidden" id="pvHealWrap">💚 <strong id="pvHeal">0</strong></span>
           <span class="metric link" id="pvLink">⚡ 连携 ×0</span>
         </div>
         <div class="combat-log" id="combatLog">把骰子嵌进相邻石板，触发连携加成！</div>
@@ -42,9 +46,13 @@
 
       <!-- 3x3 符文石板棋盘 -->
       <section class="board-section area-board">
+        <div class="coach-banner hidden" id="coachBanner">
+          <span>💡 <strong>首次引导</strong>：点下方骰子，再点相邻石板（如中间剑板 + 上方棱镜），即可点亮连携翻倍！</span>
+          <button class="icon-btn mini" id="btnDismissCoach">知道了</button>
+        </div>
         <div class="install-banner hidden" id="installBanner">
           <span id="installBannerText">点击任意格子安装新石板</span>
-          <button class="icon-btn" id="btnCancelInstall">取消</button>
+          <button class="icon-btn mini" id="btnCancelInstall">取消</button>
         </div>
         <div class="board-frame" id="boardFrame">
           <div class="board-grid" id="boardGrid"></div>
@@ -67,28 +75,79 @@
   <!-- 开始界面 -->
   <div class="overlay" id="overlayStart">
     <div class="modal-card">
-      <span class="modal-badge">符文连携 · 骰子肉鸽</span>
+      <span class="modal-badge">三层地牢 · 15 场战斗 · 符文连携</span>
       <h1 class="modal-title">🎲 骰子地牢</h1>
-      <p class="modal-sub">将每回合掷出的骰子嵌入 3×3 符文石板，利用<strong>邻接连携</strong>打出爆发伤害与护盾，闯过苔石地窟 5 场战斗与守卫领主！</p>
+      <p class="modal-sub">将骰子嵌入 3×3 符文石板，用<strong>邻接连携</strong>打出爆发伤害与护盾，构筑专属石板与遗物，征服三层地牢！</p>
+
+      <div class="meta-strip" id="startMetaStrip">
+        <span>🏆 最高分 <strong id="startBestScore">0</strong></span>
+        <span>🗺️ 最深 <strong id="startBestProg">未探索</strong></span>
+        <span>⚔️ 通关 <strong id="startWins">0</strong></span>
+      </div>
+
+      <div class="diff-picker" id="diffPicker" role="group" aria-label="选择难度">
+        <button type="button" class="diff-btn" data-diff="novice">🌱 见习</button>
+        <button type="button" class="diff-btn active" data-diff="standard">⚔️ 冒险</button>
+        <button type="button" class="diff-btn" data-diff="nightmare">🔥 噩梦</button>
+      </div>
+      <p class="diff-desc" id="diffDesc">生命 44 · 重掷 2 次 · 标准地牢（得分 ×1.25）</p>
+
       <div class="synergy-tips">
         <div class="tip-box">
           <strong>✨ 同点共振 (+3)</strong>
-          上下左右相邻嵌入相同点数骰子，双方效果各 +3！
+          相邻嵌同点数骰子，双方效果各 +3！
         </div>
         <div class="tip-box">
           <strong>🌊 顺子导流 (+2 / +1盾)</strong>
-          相邻骰子点数相差 1（如 3 与 4），双方 +2 且额外 +1 盾！
-        </div>
-        <div class="tip-box">
-          <strong>💠 石板光环</strong>
-          共鸣棱镜 / 炽热增幅 / 汲魂圣板为相邻已嵌格提供强力加成。
-        </div>
-        <div class="tip-box">
-          <strong>🎮 便捷操作</strong>
-          点骰子再点石板（或直接拖拽）；键盘 1-5 选骰、方向键移动、回车发动。
+          相邻点数差 1，双方 +2 并 +1 护盾！
         </div>
       </div>
-      <button class="btn-primary" id="btnStart">⚔️ 踏入地牢</button>
+
+      <div class="modal-btn-row">
+        <button class="btn-secondary" id="btnStartGuide">📖 15秒上手</button>
+        <button class="btn-primary" id="btnStart">⚔️ 踏入地牢</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 暂停界面 -->
+  <div class="overlay hidden" id="overlayPause">
+    <div class="modal-card compact">
+      <span class="modal-badge">游戏已暂停</span>
+      <h2 class="modal-title">⏸ 符文祭坛休整</h2>
+      <p class="modal-sub" id="pauseSub">切回前台后点击继续即可恢复当前回合。</p>
+      <div class="pause-actions">
+        <button class="btn-primary" id="btnResume">▶ 继续战斗</button>
+        <button class="btn-secondary" id="btnPauseMute">🔊 音效：开启</button>
+        <button class="btn-secondary" id="btnPauseGuide">📖 查看玩法规则</button>
+        <button class="btn-secondary" id="btnPauseRestart">↻ 重新开始本局</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 规则与新手引导界面 -->
+  <div class="overlay hidden" id="overlayGuide">
+    <div class="modal-card">
+      <span class="modal-badge">15 秒速懂规则</span>
+      <h2 class="modal-title">📖 符文连携指南</h2>
+      <div class="guide-steps">
+        <div class="guide-step">
+          <span class="step-num">1</span>
+          <div><strong>选骰嵌入</strong>：点下方骰子再点 3×3 棋盘石板（也可直接拖拽；点已嵌骰子可取回）。</div>
+        </div>
+        <div class="guide-step">
+          <span class="step-num">2</span>
+          <div><strong>邻接连携</strong>：上下左右相邻的已嵌骰子会触发<strong>同点共振 (+3)</strong>、<strong>顺子导流 (+2/+1盾)</strong> 以及 💠棱镜 / 🔥增幅 / ⚡雷链 / 💚汲魂光环！</div>
+        </div>
+        <div class="guide-step">
+          <span class="step-num">3</span>
+          <div><strong>构筑闯关</strong>：击败敌人后三选一获取新石板、遗物或营火回血，打通 <strong>苔石地窟 → 熔岩锻炉 → 虚空圣殿</strong> 共 15 战！</div>
+        </div>
+      </div>
+      <div class="guide-keys">
+        键盘：<code>1-5</code> 选骰 · <code>方向/WASD</code> 移动 · <code>回车/空格</code> 嵌骰/发动 · <code>R</code> 重掷 · <code>P/Esc</code> 暂停 · <code>M</code> 静音
+      </div>
+      <button class="btn-primary" id="btnCloseGuide">✅ 明白了，继续</button>
     </div>
   </div>
 
@@ -111,16 +170,16 @@
       <p class="modal-sub" id="endSub"></p>
       <div class="summary-grid">
         <div class="summary-box">
-          <div class="k">最终得分</div>
+          <div class="k">本局得分</div>
           <div class="v" id="endScore">0</div>
         </div>
         <div class="summary-box">
-          <div class="k">击破敌人数</div>
-          <div class="v" id="endWins">0</div>
+          <div class="k">历史最高</div>
+          <div class="v" id="endBest">0</div>
         </div>
         <div class="summary-box">
-          <div class="k">触发连携</div>
-          <div class="v" id="endLinks">0</div>
+          <div class="k">击破 / 连携</div>
+          <div class="v" id="endStats">0 / 0</div>
         </div>
       </div>
       <button class="btn-primary" id="btnPlayAgain">↻ 再来一局</button>

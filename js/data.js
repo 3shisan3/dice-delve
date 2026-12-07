@@ -142,6 +142,42 @@ export const RELICS = {
   },
 };
 
+export const DIFFICULTIES = {
+  novice: {
+    id: 'novice',
+    name: '见习',
+    badge: '🌱 见习',
+    heroHp: 52,
+    rerolls: 3,
+    enemyHpMult: 0.82,
+    enemyAtkMult: 0.85,
+    scoreMult: 1.0,
+    desc: '生命 52 · 重掷 3 次 · 敌人较温和（适合上手）',
+  },
+  standard: {
+    id: 'standard',
+    name: '冒险',
+    badge: '⚔️ 冒险',
+    heroHp: 44,
+    rerolls: 2,
+    enemyHpMult: 1.0,
+    enemyAtkMult: 1.0,
+    scoreMult: 1.25,
+    desc: '生命 44 · 重掷 2 次 · 标准地牢（得分 ×1.25）',
+  },
+  nightmare: {
+    id: 'nightmare',
+    name: '噩梦',
+    badge: '🔥 噩梦',
+    heroHp: 36,
+    rerolls: 2,
+    enemyHpMult: 1.2,
+    enemyAtkMult: 1.15,
+    scoreMult: 1.6,
+    desc: '生命 36 · 强敌高伤 · 极限连携（得分 ×1.6）',
+  },
+};
+
 export function createStarterBoard() {
   return [
     { type: 'blade', level: 1 },
@@ -162,6 +198,8 @@ export const FLOORS = [
     floor: 1,
     name: '第一层 · 苔石地窟',
     shortName: '苔石地窟',
+    modifierName: '古老石坛',
+    modifierDesc: '标准符文棋盘：熟悉同点共振与顺子导流',
     bg: './assets/bg-floor-1.png',
     accent: '#34d399',
     enemies: [
@@ -232,6 +270,8 @@ export const FLOORS = [
     floor: 2,
     name: '第二层 · 熔岩锻炉',
     shortName: '熔岩锻炉',
+    modifierName: '锻炉余烬',
+    modifierDesc: '中央符格(中)主效果 +2，敌人护盾与爆发提升',
     bg: './assets/bg-floor-2.png',
     accent: '#fb923c',
     enemies: [
@@ -302,6 +342,8 @@ export const FLOORS = [
     floor: 3,
     name: '第三层 · 虚空圣殿',
     shortName: '虚空圣殿',
+    modifierName: '虚空回响',
+    modifierDesc: '每条邻接连携额外 +1 伤害，直面最终魔主',
     bg: './assets/bg-floor-3.png',
     accent: '#a78bfa',
     enemies: [

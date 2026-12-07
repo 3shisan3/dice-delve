@@ -1,20 +1,56 @@
-// 骰子地牢 (Dice Delve) — 游戏状态机与战斗结算逻辑
-import { FLOORS, RELICS, SLATES, createStarterBoard } from './data.js';
+// 骰子地牢 (Dice Delve) — 游戏状态机、三层15战难度曲线与本地持久化
+import { DIFFICULTIES, FLOORS, RELICS, SLATES, createStarterBoard } from './data.js';
 import { evaluateBoard } from './synergy.js';
 
 export const GAME_CONFIG = {
-  version: '0.1.0-p0',
-  maxFloors: 1, // P0 先完整开放第 1 层 5 场战斗；P1 扩展全部 3 层 15 场 + 难度曲线
-  baseHeroHp: 42,
+  version: '0.2.0-p1',
+  maxFloors: 3, // 三层地牢共 15 场战斗
   baseDiceCount: 4,
-  baseRerolls: 2,
+  saveKey: 'dd_save_v1',
 };
 
 let dieCounter = 1;
 
+export function loadMeta() {
+  const fallback = {
+    bestScore: 0,
+    bestFloor: 0,
+    bestBattle: 0,
+    cleared: false,
+    totalRuns: 0,
+    totalWins: 0,
+    difficulty: 'standard',
+    muted: false,
+    seenGuide: false,
+  };
+  try {
+    const raw = window.localStorage.getItem(GAME_CONFIG.saveKey);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return { ...fallback, ...parsed };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveMeta(meta) {
+  try {
+    window.localStorage.setItem(GAME_CONFIG.saveKey, JSON.stringify(meta));
+  } catch {
+    // 隐私模式或禁用存储时静默降级
+  }
+}
+
 export function createInitialState() {
+  const meta = loadMeta();
+  const diff = DIFFICULTIES[meta.difficulty] || DIFFICULTIES.standard;
   return {
     screen: 'start', // 'start' | 'battle' | 'reward' | 'victory' | 'defeat'
+    difficulty: diff.id,
+    paused: false,
+    showGuide: false,
+    coachDismissed: !!meta.seenGuide,
+    meta,
     floor: 1,
     battleIndex: 0, // 0..4
     turn: 1,
@@ -22,8 +58,8 @@ export function createInitialState() {
     totalLinksTriggered: 0,
     battlesWon: 0,
     hero: {
-      hp: GAME_CONFIG.baseHeroHp,
-      maxHp: GAME_CONFIG.baseHeroHp,
+      hp: diff.heroHp,
+      maxHp: diff.heroHp,
       shield: 0,
     },
     enemy: null,
@@ -33,17 +69,58 @@ export function createInitialState() {
     placedDice: Array(9).fill(null),
     selectedDieId: null,
     cursorCell: 4,
-    rerollsLeft: GAME_CONFIG.baseRerolls,
+    rerollsLeft: diff.rerolls,
     resolving: false,
     rewardChoices: [],
-    pendingSlate: null, // 选择新石板后等待点击 3x3 棋盘安装
+    pendingSlate: null,
     combatLog: '把骰子嵌进相邻石板，触发连携加成！',
   };
 }
 
-export function startNewRun(state) {
+export function setDifficulty(state, diffId) {
+  if (!DIFFICULTIES[diffId]) return;
+  state.difficulty = diffId;
+  state.meta.difficulty = diffId;
+  saveMeta(state.meta);
+}
+
+export function syncBestStats(state, isClear = false) {
+  let dirty = false;
+  if (state.score > state.meta.bestScore) {
+    state.meta.bestScore = state.score;
+    dirty = true;
+  }
+  const curRank = state.floor * 10 + (state.battleIndex + 1);
+  const bestRank = state.meta.bestFloor * 10 + state.meta.bestBattle;
+  if (curRank > bestRank) {
+    state.meta.bestFloor = state.floor;
+    state.meta.bestBattle = state.battleIndex + 1;
+    dirty = true;
+  }
+  if (isClear) {
+    state.meta.cleared = true;
+    state.meta.totalWins = (state.meta.totalWins || 0) + 1;
+    dirty = true;
+  }
+  if (dirty) saveMeta(state.meta);
+}
+
+export function startNewRun(state, diffId = null) {
+  const meta = loadMeta();
+  const chosen = diffId && DIFFICULTIES[diffId] ? diffId : (state.difficulty || meta.difficulty || 'standard');
+  meta.difficulty = chosen;
+  meta.totalRuns = (meta.totalRuns || 0) + 1;
+  saveMeta(meta);
+
+  const diff = DIFFICULTIES[chosen];
   const fresh = createInitialState();
   Object.assign(state, fresh);
+  state.difficulty = chosen;
+  state.meta = meta;
+  state.hero = { hp: diff.heroHp, maxHp: diff.heroHp, shield: 0 };
+  state.rerollsLeft = diff.rerolls;
+  state.paused = false;
+  state.showGuide = false;
   state.screen = 'battle';
   setupBattle(state, 1, 0);
   return state;
@@ -57,31 +134,46 @@ export function setupBattle(state, floorNum, battleIdx) {
   state.pendingSlate = null;
   state.rewardChoices = [];
 
+  const diff = DIFFICULTIES[state.difficulty] || DIFFICULTIES.standard;
   const floorDef = FLOORS[floorNum - 1];
   const tpl = floorDef.enemies[battleIdx];
+  const scaledHp = Math.max(12, Math.round(tpl.hp * diff.enemyHpMult));
+  const scaledIntents = tpl.intents.map((it) => {
+    const val = it.value ? Math.max(2, Math.round(it.value * diff.enemyAtkMult)) : 0;
+    const shd = it.shield ? Math.max(2, Math.round(it.shield * diff.enemyHpMult)) : 0;
+    let label = it.label;
+    if (it.type === 'attack') label = `${it.label.split(' ')[0]} ${val}`;
+    else if (it.type === 'defend') label = `${it.label.split(' ')[0]} 盾${shd}`;
+    else if (it.type === 'defend_attack') label = `${it.label.split(' ')[0]} ${val} / 盾${shd}`;
+    else if (it.type === 'multi_attack') label = `${it.label.split(' ')[0]} ${val}×${it.hits}`;
+    return { ...it, value: val, shield: shd, label };
+  });
+
   state.enemy = {
     id: tpl.id,
     name: tpl.name,
     title: tpl.title,
     sprite: tpl.sprite,
-    hp: tpl.hp,
-    maxHp: tpl.hp,
+    hp: scaledHp,
+    maxHp: scaledHp,
     shield: 0,
     poison: 0,
     weak: 0,
     isBoss: !!tpl.isBoss,
     isElite: !!tpl.isElite,
-    intents: tpl.intents,
+    intents: scaledIntents,
     intentIndex: 0,
-    intent: { ...tpl.intents[0] },
+    intent: { ...scaledIntents[0] },
   };
 
+  syncBestStats(state, false);
   startPlayerTurn(state);
 }
 
 export function startPlayerTurn(state) {
+  const diff = DIFFICULTIES[state.difficulty] || DIFFICULTIES.standard;
   state.hero.shield = state.relics.includes('frost_charm') ? 4 : 0;
-  state.rerollsLeft = GAME_CONFIG.baseRerolls + (state.relics.includes('lucky_reroll') ? 1 : 0);
+  state.rerollsLeft = diff.rerolls + (state.relics.includes('lucky_reroll') ? 1 : 0);
   state.placedDice = Array(9).fill(null);
 
   const count = Math.min(5, GAME_CONFIG.baseDiceCount + (state.relics.includes('extra_die') ? 1 : 0));
@@ -94,7 +186,8 @@ export function startPlayerTurn(state) {
     });
   }
   state.selectedDieId = state.dice[0]?.id || null;
-  state.combatLog = `第 ${state.turn} 回合：点击或拖拽骰子嵌入石板，邻接同点/顺子触发连携！`;
+  const floorDef = FLOORS[state.floor - 1];
+  state.combatLog = `第 ${state.turn} 回合 · ${floorDef.shortName}（${floorDef.modifierName}）：嵌入相邻骰子触发连携！`;
 }
 
 export function rollDieValue(relics = []) {
@@ -106,7 +199,7 @@ export function rollDieValue(relics = []) {
 }
 
 export function rerollUnplacedDice(state) {
-  if (state.screen !== 'battle' || state.resolving || state.rerollsLeft <= 0) return false;
+  if (state.screen !== 'battle' || state.paused || state.resolving || state.rerollsLeft <= 0) return false;
   const unplaced = state.dice.filter((d) => d.placedAt === null);
   if (unplaced.length === 0) return false;
 
@@ -122,10 +215,9 @@ export function rerollUnplacedDice(state) {
 }
 
 export function selectDie(state, dieId) {
-  if (state.screen !== 'battle' || state.resolving) return false;
+  if (state.screen !== 'battle' || state.paused || state.resolving) return false;
   const die = state.dice.find((d) => d.id === dieId);
   if (!die) return false;
-  // 若点到已嵌入棋盘的骰子，先将其取回
   if (die.placedAt !== null) {
     unplaceFromCell(state, die.placedAt);
   }
@@ -134,17 +226,15 @@ export function selectDie(state, dieId) {
 }
 
 export function placeDieAtCell(state, dieId, cellIdx) {
-  if (state.screen !== 'battle' || state.resolving) return false;
+  if (state.screen !== 'battle' || state.paused || state.resolving) return false;
   if (cellIdx < 0 || cellIdx >= 9 || !state.board[cellIdx]) return false;
   const die = state.dice.find((d) => d.id === dieId);
   if (!die) return false;
 
-  // 如果该骰子已在其他格子，先清掉原位置
   if (die.placedAt !== null) {
     state.placedDice[die.placedAt] = null;
   }
 
-  // 如果目标格子已有别的骰子，把旧骰子退回托盘
   const existing = state.placedDice[cellIdx];
   if (existing && existing.id !== die.id) {
     existing.placedAt = null;
@@ -153,14 +243,13 @@ export function placeDieAtCell(state, dieId, cellIdx) {
   die.placedAt = cellIdx;
   state.placedDice[cellIdx] = die;
 
-  // 自动选中下一颗未嵌入的骰子，让操作极度顺滑
   const nextFree = state.dice.find((d) => d.placedAt === null);
   state.selectedDieId = nextFree ? nextFree.id : null;
   return true;
 }
 
 export function unplaceFromCell(state, cellIdx) {
-  if (state.screen !== 'battle' || state.resolving) return false;
+  if (state.screen !== 'battle' || state.paused || state.resolving) return false;
   const die = state.placedDice[cellIdx];
   if (!die) return false;
   state.placedDice[cellIdx] = null;
@@ -170,10 +259,11 @@ export function unplaceFromCell(state, cellIdx) {
 }
 
 export function getPreviewEvaluation(state) {
-  return evaluateBoard(state.board, state.placedDice, state.relics);
+  return evaluateBoard(state.board, state.placedDice, state.relics, state.floor);
 }
 
 export function applyPlayerResolution(state, evalResult) {
+  const diff = DIFFICULTIES[state.difficulty] || DIFFICULTIES.standard;
   const enemy = state.enemy;
   const hero = state.hero;
 
@@ -188,7 +278,6 @@ export function applyPlayerResolution(state, evalResult) {
     enemy.weak += evalResult.totalWeaken;
   }
 
-  // 伤害先扣敌人护盾，再扣生命
   let remainingDmg = evalResult.totalDamage;
   let blocked = 0;
   if (enemy.shield > 0 && remainingDmg > 0) {
@@ -199,7 +288,6 @@ export function applyPlayerResolution(state, evalResult) {
   const hpLost = Math.min(enemy.hp, remainingDmg);
   enemy.hp -= hpLost;
 
-  // 毒伤结算（无视护盾）
   let poisonTick = 0;
   if (enemy.hp > 0 && enemy.poison > 0) {
     poisonTick = Math.min(enemy.hp, enemy.poison);
@@ -207,10 +295,11 @@ export function applyPlayerResolution(state, evalResult) {
     enemy.poison = Math.max(0, enemy.poison - 1);
   }
 
-  // 计分：伤害 + 连携奖励
-  const turnPoints = (hpLost + blocked + poisonTick) * 4 + evalResult.linkCount * 25;
+  const rawPoints = (hpLost + blocked + poisonTick) * 4 + evalResult.linkCount * 25;
+  const turnPoints = Math.round(rawPoints * diff.scoreMult);
   state.score += turnPoints;
   state.totalLinksTriggered += evalResult.linkCount;
+  syncBestStats(state, false);
 
   return {
     totalDamage: evalResult.totalDamage,
@@ -240,15 +329,13 @@ export function applyEnemyTurn(state) {
   }
 
   if (intent.type === 'attack' || intent.type === 'defend_attack') {
-    const raw = Math.max(1, intent.value - enemy.weak);
-    totalIncoming = raw;
+    totalIncoming = Math.max(1, intent.value - enemy.weak);
   } else if (intent.type === 'multi_attack') {
     hits = intent.hits || 2;
     const perHit = Math.max(1, intent.value - Math.ceil(enemy.weak / 2));
     totalIncoming = perHit * hits;
   }
 
-  // 护盾先抵挡
   let blocked = 0;
   let hpDmg = 0;
   if (totalIncoming > 0) {
@@ -258,7 +345,6 @@ export function applyEnemyTurn(state) {
     hero.hp -= hpDmg;
   }
 
-  // 敌人虚弱衰减，切换下一个意图
   enemy.weak = Math.max(0, Math.floor(enemy.weak / 2));
   enemy.intentIndex = (enemy.intentIndex + 1) % enemy.intents.length;
   enemy.intent = { ...enemy.intents[enemy.intentIndex] };
@@ -266,6 +352,8 @@ export function applyEnemyTurn(state) {
   const heroDefeated = hero.hp <= 0;
   if (!heroDefeated) {
     state.turn++;
+  } else {
+    syncBestStats(state, false);
   }
 
   return {
@@ -280,10 +368,11 @@ export function applyEnemyTurn(state) {
 }
 
 export function handleBattleWon(state) {
+  const diff = DIFFICULTIES[state.difficulty] || DIFFICULTIES.standard;
   state.battlesWon++;
-  const clearBonus = state.enemy.isBoss ? 250 : state.enemy.isElite ? 140 : 80;
+  const clearBonus = state.enemy.isBoss ? 280 : state.enemy.isElite ? 150 : 90;
   const speedBonus = Math.max(0, 60 - state.turn * 10);
-  state.score += clearBonus + speedBonus;
+  state.score += Math.round((clearBonus + speedBonus) * diff.scoreMult);
 
   if (state.relics.includes('vampiric_cup')) {
     state.hero.hp = Math.min(state.hero.maxHp, state.hero.hp + 6);
@@ -294,16 +383,19 @@ export function handleBattleWon(state) {
   const isFinalFloor = state.floor >= GAME_CONFIG.maxFloors;
 
   if (isLastBattleOnFloor && isFinalFloor) {
-    state.score += 300;
+    state.score += Math.round(400 * diff.scoreMult);
     state.screen = 'victory';
-    state.combatLog = `恭喜通关！最终得分 ${state.score}！`;
+    syncBestStats(state, true);
+    state.combatLog = `三层地牢全破！最终得分 ${state.score}！`;
     return 'victory';
   }
 
-  // 生成战后 3 选 1 构筑奖励
+  syncBestStats(state, false);
   state.rewardChoices = generateRewardChoices(state);
   state.screen = 'reward';
-  state.combatLog = `战胜 ${state.enemy.name}！选择 1 项构筑奖励继续深入地牢`;
+  state.combatLog = isLastBattleOnFloor
+    ? `击破第 ${state.floor} 层领主！进入下一层将自动回复 14 点生命！`
+    : `战胜 ${state.enemy.name}！选择 1 项构筑奖励继续深入地牢`;
   return 'reward';
 }
 
@@ -311,17 +403,18 @@ export function generateRewardChoices(state) {
   const slateIds = Object.keys(SLATES);
   const pickSlateId = slateIds[Math.floor(Math.random() * slateIds.length)];
   const slateDef = SLATES[pickSlateId];
+  const highTier = state.enemy.isElite || state.enemy.isBoss || state.floor >= 2;
 
   const unownedRelics = Object.keys(RELICS).filter((id) => !state.relics.includes(id));
   const choices = [
     {
       kind: 'slate',
       slateType: pickSlateId,
-      level: state.enemy.isElite || state.enemy.isBoss ? 2 : 1,
+      level: highTier ? 2 : 1,
       icon: slateDef.icon,
-      title: `石板：${slateDef.name}`,
-      desc: slateDef.desc(state.enemy.isElite || state.enemy.isBoss ? 2 : 1),
-      tag: '嵌入/替换棋盘',
+      title: `石板：${slateDef.name}${highTier ? ' Lv.2' : ''}`,
+      desc: slateDef.desc(highTier ? 2 : 1),
+      tag: '嵌入/升级棋盘',
     },
   ];
 
@@ -352,11 +445,11 @@ export function generateRewardChoices(state) {
 
   choices.push({
     kind: 'heal',
-    heal: 12,
+    heal: 14,
     maxHpGain: 4,
     icon: '🏕️',
     title: '营火休整',
-    desc: '最大生命 +4，并立即回复 12 点生命',
+    desc: '最大生命 +4，并立即回复 14 点生命',
     tag: '续航强化',
   });
 
@@ -370,6 +463,9 @@ export function advanceToNextBattle(state) {
   if (nextIdx >= floorDef.enemies.length) {
     nextFloor++;
     nextIdx = 0;
+    // 跨层自动休整
+    state.hero.maxHp += 4;
+    state.hero.hp = Math.min(state.hero.maxHp, state.hero.hp + 14);
   }
   state.screen = 'battle';
   setupBattle(state, nextFloor, nextIdx);

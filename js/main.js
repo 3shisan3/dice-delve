@@ -1,5 +1,6 @@
-// 骰子地牢 (Dice Delve) — 主控制器、输入处理与渲染循环
-import { FLOORS, RELICS, SLATES } from './data.js';
+// 骰子地牢 (Dice Delve) — 主控制器、P1 完整循环、音效、暂停/静音与新手引导
+import { sound } from './audio.js';
+import { DIFFICULTIES, FLOORS, RELICS, SLATES } from './data.js';
 import { ArenaRenderer } from './renderer.js';
 import {
   GAME_CONFIG,
@@ -11,7 +12,9 @@ import {
   handleBattleWon,
   placeDieAtCell,
   rerollUnplacedDice,
+  saveMeta,
   selectDie,
+  setDifficulty,
   startNewRun,
   startPlayerTurn,
   unplaceFromCell,
@@ -27,14 +30,18 @@ const PIP_MAP = {
 };
 
 const state = createInitialState();
-let runGeneration = 0; // 重开时递增，防止异步结算定时器写脏新局
+sound.setMuted(!!state.meta.muted);
+let runGeneration = 0;
 
-// DOM 引用
 const dom = {
   hudProgress: document.getElementById('hudProgress'),
   score: document.getElementById('score'),
+  bestScore: document.getElementById('bestScore'),
   hudHp: document.getElementById('hudHp'),
   hudTurn: document.getElementById('hudTurn'),
+  btnGuide: document.getElementById('btnGuide'),
+  btnMute: document.getElementById('btnMute'),
+  btnPause: document.getElementById('btnPause'),
   btnRestartTop: document.getElementById('btnRestartTop'),
   arenaCanvas: document.getElementById('arenaCanvas'),
   pvDmg: document.getElementById('pvDmg'),
@@ -45,6 +52,8 @@ const dom = {
   pvHeal: document.getElementById('pvHeal'),
   pvLink: document.getElementById('pvLink'),
   combatLog: document.getElementById('combatLog'),
+  coachBanner: document.getElementById('coachBanner'),
+  btnDismissCoach: document.getElementById('btnDismissCoach'),
   installBanner: document.getElementById('installBanner'),
   installBannerText: document.getElementById('installBannerText'),
   btnCancelInstall: document.getElementById('btnCancelInstall'),
@@ -56,7 +65,21 @@ const dom = {
   btnResolve: document.getElementById('btnResolve'),
   relicBar: document.getElementById('relicBar'),
   overlayStart: document.getElementById('overlayStart'),
+  startBestScore: document.getElementById('startBestScore'),
+  startBestProg: document.getElementById('startBestProg'),
+  startWins: document.getElementById('startWins'),
+  diffPicker: document.getElementById('diffPicker'),
+  diffDesc: document.getElementById('diffDesc'),
+  btnStartGuide: document.getElementById('btnStartGuide'),
   btnStart: document.getElementById('btnStart'),
+  overlayPause: document.getElementById('overlayPause'),
+  pauseSub: document.getElementById('pauseSub'),
+  btnResume: document.getElementById('btnResume'),
+  btnPauseMute: document.getElementById('btnPauseMute'),
+  btnPauseGuide: document.getElementById('btnPauseGuide'),
+  btnPauseRestart: document.getElementById('btnPauseRestart'),
+  overlayGuide: document.getElementById('overlayGuide'),
+  btnCloseGuide: document.getElementById('btnCloseGuide'),
   overlayReward: document.getElementById('overlayReward'),
   rewardBadge: document.getElementById('rewardBadge'),
   rewardTitle: document.getElementById('rewardTitle'),
@@ -68,19 +91,35 @@ const dom = {
   endTitle: document.getElementById('endTitle'),
   endSub: document.getElementById('endSub'),
   endScore: document.getElementById('endScore'),
-  endWins: document.getElementById('endWins'),
-  endLinks: document.getElementById('endLinks'),
+  endBest: document.getElementById('endBest'),
+  endStats: document.getElementById('endStats'),
   btnPlayAgain: document.getElementById('btnPlayAgain'),
 };
 
 const renderer = new ArenaRenderer(dom.arenaCanvas);
 let currentPreview = getPreviewEvaluation(state);
 
-// 拖拽状态
-let dragInfo = null;
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function waitGameMs(ms, myGen) {
+  return new Promise((resolve) => {
+    let elapsed = 0;
+    let last = performance.now();
+    function step(now) {
+      if (myGen !== runGeneration) {
+        resolve(false);
+        return;
+      }
+      if (!state.paused && !state.showGuide) {
+        elapsed += Math.min(now - last, 50);
+      }
+      last = now;
+      if (elapsed >= ms) {
+        resolve(true);
+      } else {
+        requestAnimationFrame(step);
+      }
+    }
+    requestAnimationFrame(step);
+  });
 }
 
 function createDieFaceEl(value, small = false) {
@@ -110,10 +149,18 @@ function renderAll() {
 function renderHud() {
   const floorDef = FLOORS[state.floor - 1] || FLOORS[0];
   const totalBattles = floorDef.enemies.length;
-  dom.hudProgress.textContent = `${state.floor}层 · ${state.battleIndex + 1}/${totalBattles}战`;
+  dom.hudProgress.textContent = `${state.floor}/${GAME_CONFIG.maxFloors}层 · ${state.battleIndex + 1}/${totalBattles}`;
   dom.score.textContent = String(state.score);
+  dom.bestScore.textContent = String(state.meta.bestScore || 0);
   dom.hudHp.textContent = `♥ ${state.hero.hp}/${state.hero.maxHp}`;
-  dom.hudTurn.textContent = `回合 ${state.turn}`;
+  dom.hudTurn.textContent = `回 ${state.turn}`;
+
+  const muted = sound.isMuted();
+  dom.btnMute.textContent = muted ? '🔇' : '🔊';
+  dom.btnMute.classList.toggle('muted-on', muted);
+  dom.btnMute.title = muted ? '取消静音 (M)' : '静音 (M)';
+  dom.btnPauseMute.textContent = muted ? '🔇 音效：已静音' : '🔊 音效：开启';
+  dom.btnPause.disabled = state.screen !== 'battle' && state.screen !== 'reward';
 }
 
 function renderPreview() {
@@ -136,6 +183,15 @@ function renderBoard() {
   dom.boardGrid.innerHTML = '';
   const installing = !!state.pendingSlate;
 
+  const showCoach =
+    state.screen === 'battle' &&
+    !installing &&
+    !state.coachDismissed &&
+    state.floor === 1 &&
+    state.battleIndex === 0 &&
+    state.turn === 1;
+  dom.coachBanner.classList.toggle('hidden', !showCoach);
+
   dom.installBanner.classList.toggle('hidden', !installing);
   if (installing) {
     const sDef = SLATES[state.pendingSlate.slateType];
@@ -154,6 +210,9 @@ function renderBoard() {
 
     if (i === state.cursorCell && state.screen === 'battle') {
       btn.classList.add('cursor');
+    }
+    if (state.floor === 2 && i === 4) {
+      btn.classList.add('forge-hot');
     }
 
     if (!slate) {
@@ -283,6 +342,8 @@ function renderSynergyLinks() {
 
 function renderDiceTray() {
   dom.diceTray.innerHTML = '';
+  const blocked = state.resolving || state.paused || state.showGuide || state.screen !== 'battle';
+
   state.dice.forEach((die, idx) => {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -290,7 +351,7 @@ function renderDiceTray() {
     btn.dataset.dieId = die.id;
     if (die.id === state.selectedDieId) btn.classList.add('selected');
     if (die.placedAt !== null) btn.classList.add('placed');
-    btn.disabled = state.resolving || state.screen !== 'battle';
+    btn.disabled = blocked;
 
     btn.appendChild(createDieFaceEl(die.value, false));
 
@@ -305,11 +366,9 @@ function renderDiceTray() {
 
   const unplacedCount = state.dice.filter((d) => d.placedAt === null).length;
   dom.rerollCount.textContent = String(state.rerollsLeft);
-  dom.btnReroll.disabled =
-    state.screen !== 'battle' || state.resolving || state.rerollsLeft <= 0 || unplacedCount === 0;
+  dom.btnReroll.disabled = blocked || state.rerollsLeft <= 0 || unplacedCount === 0;
 
-  dom.btnResolve.disabled =
-    state.screen !== 'battle' || state.resolving || currentPreview.placedCount === 0;
+  dom.btnResolve.disabled = blocked || currentPreview.placedCount === 0;
   dom.btnResolve.textContent =
     currentPreview.placedCount === 0
       ? '请先嵌入骰子'
@@ -318,13 +377,13 @@ function renderDiceTray() {
 
 function renderRelics() {
   dom.relicBar.innerHTML = '';
-  if (state.relics.length === 0) {
-    const empty = document.createElement('span');
-    empty.className = 'combat-log';
-    empty.textContent = '遗物栏：战后可收集地牢遗物强化构筑';
-    dom.relicBar.appendChild(empty);
-    return;
-  }
+  const floorDef = FLOORS[state.floor - 1] || FLOORS[0];
+  const modChip = document.createElement('span');
+  modChip.className = 'relic-chip';
+  modChip.title = floorDef.modifierDesc;
+  modChip.textContent = `🏛️ ${floorDef.modifierName}`;
+  dom.relicBar.appendChild(modChip);
+
   for (const id of state.relics) {
     const r = RELICS[id];
     if (!r) continue;
@@ -337,12 +396,50 @@ function renderRelics() {
 }
 
 function renderOverlays() {
-  dom.overlayStart.classList.toggle('hidden', state.screen !== 'start');
-  dom.overlayReward.classList.toggle('hidden', state.screen !== 'reward' || !!state.pendingSlate);
+  // 开始界面
+  dom.overlayStart.classList.toggle('hidden', state.screen !== 'start' || state.showGuide);
+  if (state.screen === 'start') {
+    dom.startBestScore.textContent = String(state.meta.bestScore || 0);
+    dom.startWins.textContent = String(state.meta.totalWins || 0);
+    if (state.meta.cleared) {
+      dom.startBestProg.textContent = '全3层通关';
+    } else if (state.meta.bestFloor > 0) {
+      dom.startBestProg.textContent = `${state.meta.bestFloor}层第${state.meta.bestBattle}战`;
+    } else {
+      dom.startBestProg.textContent = '未探索';
+    }
+    const diff = DIFFICULTIES[state.difficulty] || DIFFICULTIES.standard;
+    dom.diffDesc.textContent = diff.desc;
+    dom.diffPicker.querySelectorAll('.diff-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.diff === diff.id);
+    });
+  }
+
+  // 暂停界面
+  dom.overlayPause.classList.toggle('hidden', !state.paused || state.showGuide);
+  if (state.paused) {
+    const diff = DIFFICULTIES[state.difficulty] || DIFFICULTIES.standard;
+    dom.pauseSub.textContent = `当前：${diff.badge} · 第 ${state.floor} 层第 ${state.battleIndex + 1} 战 · 分数 ${state.score}`;
+  }
+
+  // 规则界面
+  dom.overlayGuide.classList.toggle('hidden', !state.showGuide);
+
+  // 战后奖励界面
+  dom.overlayReward.classList.toggle(
+    'hidden',
+    state.screen !== 'reward' || !!state.pendingSlate || state.paused || state.showGuide
+  );
 
   if (state.screen === 'reward' && !state.pendingSlate) {
-    dom.rewardBadge.textContent = `第 ${state.floor} 层 · 第 ${state.battleIndex + 1} 战胜利`;
-    dom.rewardTitle.textContent = '选择 1 项构筑奖励';
+    const isFloorEnd = state.battleIndex >= FLOORS[state.floor - 1].enemies.length - 1;
+    dom.rewardBadge.textContent = isFloorEnd
+      ? `🎉 第 ${state.floor} 层领主已击破`
+      : `第 ${state.floor} 层 · 第 ${state.battleIndex + 1} 战胜利`;
+    dom.rewardTitle.textContent = isFloorEnd ? '领取领主战利品，迈向下一层' : '选择 1 项构筑奖励';
+    dom.rewardSub.textContent = isFloorEnd
+      ? `进入第 ${state.floor + 1} 层（${FLOORS[state.floor].shortName}）时将自动提升最大生命 +4 并回复 14 点生命！`
+      : '强化你的符文棋盘或获取地牢遗物，迎接下一位强敌。';
     dom.rewardList.innerHTML = '';
     state.rewardChoices.forEach((choice, idx) => {
       const card = document.createElement('button');
@@ -362,29 +459,67 @@ function renderOverlays() {
     });
   }
 
+  // 结算界面
   const isEnd = state.screen === 'victory' || state.screen === 'defeat';
-  dom.overlayEnd.classList.toggle('hidden', !isEnd);
+  dom.overlayEnd.classList.toggle('hidden', !isEnd || state.showGuide);
   if (isEnd) {
+    const diff = DIFFICULTIES[state.difficulty] || DIFFICULTIES.standard;
     if (state.screen === 'victory') {
-      dom.endBadge.textContent = '地牢通关';
+      dom.endBadge.textContent = `${diff.badge} · 三层全破`;
       dom.endTitle.textContent = '🏆 凯旋归来！';
-      dom.endSub.textContent = `你凭符文邻接连携征服了苔石地窟全部 5 场战斗与守卫领主！`;
+      dom.endSub.textContent = `你凭符文邻接连携征服了三层地牢全部 15 场战斗与骰运魔主！`;
     } else {
-      dom.endBadge.textContent = '探索失败';
+      dom.endBadge.textContent = `${diff.badge} · 探索失败`;
       dom.endTitle.textContent = '💀 力竭倒下';
       dom.endSub.textContent = `止步于第 ${state.floor} 层第 ${state.battleIndex + 1} 战（${state.enemy?.name || ''}），重整符文再来一局！`;
     }
     dom.endScore.textContent = String(state.score);
-    dom.endWins.textContent = String(state.battlesWon);
-    dom.endLinks.textContent = String(state.totalLinksTriggered);
+    dom.endBest.textContent = String(state.meta.bestScore || state.score);
+    dom.endStats.textContent = `${state.battlesWon} / ${state.totalLinksTriggered}`;
   }
+}
+
+function dismissCoach() {
+  if (!state.coachDismissed) {
+    state.coachDismissed = true;
+    state.meta.seenGuide = true;
+    saveMeta(state.meta);
+  }
+}
+
+function togglePause(forceVal = null) {
+  if (state.screen !== 'battle' && state.screen !== 'reward') return;
+  const next = forceVal === null ? !state.paused : !!forceVal;
+  if (next === state.paused) return;
+  state.paused = next;
+  renderAll();
+}
+
+function toggleMute() {
+  const next = !sound.isMuted();
+  sound.setMuted(next);
+  state.meta.muted = next;
+  saveMeta(state.meta);
+  if (!next) sound.playSelect();
+  renderAll();
+}
+
+function openGuide() {
+  state.showGuide = true;
+  dismissCoach();
+  renderAll();
+}
+
+function closeGuide() {
+  state.showGuide = false;
+  renderAll();
 }
 
 // 交互处理
 function handleCellClick(cellIdx) {
+  if (state.paused || state.showGuide) return;
   state.cursorCell = cellIdx;
 
-  // 安装战后新石板模式
   if (state.screen === 'reward' && state.pendingSlate) {
     const existing = state.board[cellIdx];
     const incoming = state.pendingSlate;
@@ -394,6 +529,7 @@ function handleCellClick(cellIdx) {
       state.board[cellIdx] = { type: incoming.slateType, level: incoming.level || 1 };
     }
     state.pendingSlate = null;
+    sound.playReward();
     advanceToNextBattle(state);
     renderer.resetFx();
     renderAll();
@@ -407,20 +543,26 @@ function handleCellClick(cellIdx) {
   if (state.selectedDieId) {
     if (existingDie && existingDie.id === state.selectedDieId) {
       unplaceFromCell(state, cellIdx);
+      sound.playUnplace();
     } else {
       placeDieAtCell(state, state.selectedDieId, cellIdx);
+      const nextEval = getPreviewEvaluation(state);
+      sound.playPlace(nextEval.linkCount);
+      if (nextEval.linkCount > 0) dismissCoach();
     }
   } else if (existingDie) {
     unplaceFromCell(state, cellIdx);
+    sound.playUnplace();
   }
   renderAll();
 }
 
 function handleRewardPick(choice) {
-  if (state.screen !== 'reward') return;
+  if (state.screen !== 'reward' || state.paused || state.showGuide) return;
   if (choice.kind === 'slate') {
     state.pendingSlate = choice;
     state.combatLog = `点击棋盘任意格子安装【${choice.title}】`;
+    sound.playSelect();
     renderAll();
     return;
   }
@@ -432,14 +574,14 @@ function handleRewardPick(choice) {
     state.hero.maxHp += choice.maxHpGain;
     state.hero.hp = Math.min(state.hero.maxHp, state.hero.hp + choice.heal);
   }
+  sound.playReward();
   advanceToNextBattle(state);
   renderer.resetFx();
   renderAll();
 }
 
-// Pointer 拖拽 + 点击二合一
 function startDiePointer(ev, die) {
-  if (state.screen !== 'battle' || state.resolving) return;
+  if (state.screen !== 'battle' || state.paused || state.showGuide || state.resolving) return;
   ev.preventDefault();
 
   const startX = ev.clientX;
@@ -466,7 +608,6 @@ function startDiePointer(ev, die) {
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onCancel);
     if (ghost) ghost.remove();
-    dragInfo = null;
   };
 
   const onUp = (uEv) => {
@@ -478,29 +619,29 @@ function startDiePointer(ev, die) {
         if (state.board[idx]) {
           placeDieAtCell(state, die.id, idx);
           state.cursorCell = idx;
+          const nextEval = getPreviewEvaluation(state);
+          sound.playPlace(nextEval.linkCount);
+          if (nextEval.linkCount > 0) dismissCoach();
           renderAll();
           return;
         }
       }
     }
-    // 普通点击选中或取回
-    selectDie(state, die.id);
-    renderAll();
+    if (selectDie(state, die.id)) {
+      sound.playSelect();
+      renderAll();
+    }
   };
 
-  const onCancel = () => {
-    cleanup();
-  };
+  const onCancel = () => cleanup();
 
-  dragInfo = { dieId: die.id };
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onCancel);
 }
 
-// 结算回合动画流程
 async function handleResolveTurn() {
-  if (state.screen !== 'battle' || state.resolving) return;
+  if (state.screen !== 'battle' || state.paused || state.showGuide || state.resolving) return;
   const preview = getPreviewEvaluation(state);
   if (preview.placedCount === 0) return;
 
@@ -514,19 +655,28 @@ async function handleResolveTurn() {
   // 1. 玩家结算
   const pRes = applyPlayerResolution(state, preview);
   renderer.triggerHeroAttack(pRes.hpLost + pRes.blocked, pRes.linkCount);
-  renderer.triggerHeroShield(pRes.shieldGained);
-  renderer.triggerHeroHeal(pRes.healed);
+  if (pRes.totalDamage > 0) sound.playAttack(pRes.linkCount);
+  if (pRes.shieldGained > 0) {
+    renderer.triggerHeroShield(pRes.shieldGained);
+    if (pRes.totalDamage === 0) sound.playShield();
+  }
+  if (pRes.healed > 0) {
+    renderer.triggerHeroHeal(pRes.healed);
+    sound.playHeal();
+  }
   if (pRes.poisonTick > 0) {
     renderer.triggerPoisonTick(pRes.poisonTick);
   }
   renderAll();
 
-  await sleep(420);
-  if (myGen !== runGeneration) return;
+  const ok1 = await waitGameMs(400, myGen);
+  if (!ok1) return;
 
   if (pRes.enemyDefeated) {
     state.resolving = false;
-    handleBattleWon(state);
+    const outcome = handleBattleWon(state);
+    if (outcome === 'victory') sound.playVictory();
+    else sound.playReward();
     renderAll();
     return;
   }
@@ -535,26 +685,29 @@ async function handleResolveTurn() {
   const eRes = applyEnemyTurn(state);
   if (eRes.totalIncoming > 0) {
     renderer.triggerEnemyAttack(eRes.hpDmg, eRes.blocked);
+    sound.playEnemyHit(eRes.hpDmg === 0);
     state.combatLog = eRes.hpDmg > 0
       ? `${state.enemy.name} 发动攻击，格挡 ${eRes.blocked}，受到 ${eRes.hpDmg} 伤害！`
       : `完美格挡了 ${state.enemy.name} 的 ${eRes.blocked} 点攻击！`;
   } else {
+    sound.playShield();
     state.combatLog = `${state.enemy.name} 举盾防御 (+${eRes.enemyShieldGained} 护盾)！`;
   }
   renderAll();
 
-  await sleep(420);
-  if (myGen !== runGeneration) return;
+  const ok2 = await waitGameMs(400, myGen);
+  if (!ok2) return;
 
   state.resolving = false;
   if (eRes.heroDefeated) {
     state.screen = 'defeat';
+    sound.playDefeat();
     state.combatLog = '你已力竭倒下，点击「再来一局」重新挑战！';
     renderAll();
     return;
   }
 
-  // 3. 开始下一回合
+  // 3. 下一回合
   startPlayerTurn(state);
   renderAll();
 }
@@ -562,26 +715,55 @@ async function handleResolveTurn() {
 function handleRestart() {
   runGeneration++;
   renderer.resetFx();
-  startNewRun(state);
+  startNewRun(state, state.difficulty);
+  sound.playReroll();
   renderAll();
 }
 
-// 按钮绑定
+// 事件绑定
+dom.diffPicker.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('.diff-btn');
+  if (!btn || !btn.dataset.diff) return;
+  setDifficulty(state, btn.dataset.diff);
+  sound.playSelect();
+  renderAll();
+});
+
 dom.btnStart.addEventListener('click', handleRestart);
 dom.btnRestartTop.addEventListener('click', handleRestart);
+dom.btnPauseRestart.addEventListener('click', handleRestart);
 dom.btnPlayAgain.addEventListener('click', handleRestart);
 
+dom.btnPause.addEventListener('click', () => togglePause());
+dom.btnResume.addEventListener('click', () => togglePause(false));
+dom.btnMute.addEventListener('click', toggleMute);
+dom.btnPauseMute.addEventListener('click', toggleMute);
+
+dom.btnGuide.addEventListener('click', openGuide);
+dom.btnStartGuide.addEventListener('click', openGuide);
+dom.btnPauseGuide.addEventListener('click', openGuide);
+dom.btnCloseGuide.addEventListener('click', closeGuide);
+
+dom.btnDismissCoach.addEventListener('click', () => {
+  dismissCoach();
+  renderAll();
+});
+
 dom.btnReroll.addEventListener('click', () => {
-  if (rerollUnplacedDice(state)) renderAll();
+  if (rerollUnplacedDice(state)) {
+    sound.playReroll();
+    renderAll();
+  }
 });
 
 dom.btnResolve.addEventListener('click', handleResolveTurn);
 
 dom.btnSkipReward.addEventListener('click', () => {
-  if (state.screen !== 'reward') return;
+  if (state.screen !== 'reward' || state.paused || state.showGuide) return;
   state.pendingSlate = null;
   advanceToNextBattle(state);
   renderer.resetFx();
+  sound.playSelect();
   renderAll();
 });
 
@@ -591,11 +773,51 @@ dom.btnCancelInstall.addEventListener('click', () => {
   renderAll();
 });
 
+// 切后台 / 失焦自动暂停
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && (state.screen === 'battle' || state.screen === 'reward')) {
+    togglePause(true);
+  }
+});
+
+window.addEventListener('blur', () => {
+  if (state.screen === 'battle' || state.screen === 'reward') {
+    togglePause(true);
+  }
+});
+
 // 键盘操控
 window.addEventListener('keydown', (ev) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(ev.code)) {
     ev.preventDefault();
   }
+
+  if (ev.code === 'KeyM') {
+    toggleMute();
+    return;
+  }
+
+  if (ev.code === 'KeyH') {
+    if (state.showGuide) closeGuide();
+    else openGuide();
+    return;
+  }
+
+  if (state.showGuide) {
+    if (ev.code === 'Escape' || ev.code === 'Enter' || ev.code === 'Space') {
+      closeGuide();
+    }
+    return;
+  }
+
+  if (ev.code === 'KeyP' || ev.code === 'Escape') {
+    if (state.screen === 'battle' || state.screen === 'reward') {
+      togglePause();
+      return;
+    }
+  }
+
+  if (state.paused) return;
 
   if (state.screen === 'start' && (ev.code === 'Enter' || ev.code === 'Space')) {
     handleRestart();
@@ -607,11 +829,10 @@ window.addEventListener('keydown', (ev) => {
   }
   if (state.screen !== 'battle' || state.resolving) return;
 
-  // 数字 1-5 选择骰子
   if (ev.key >= '1' && ev.key <= '5') {
     const idx = Number(ev.key) - 1;
-    if (state.dice[idx]) {
-      selectDie(state, state.dice[idx].id);
+    if (state.dice[idx] && selectDie(state, state.dice[idx].id)) {
+      sound.playSelect();
       renderAll();
     }
     return;
@@ -632,12 +853,21 @@ window.addEventListener('keydown', (ev) => {
     state.cursorCell = r * 3 + ((c + 1) % 3);
     renderAll();
   } else if (ev.code === 'KeyR') {
-    if (rerollUnplacedDice(state)) renderAll();
+    if (rerollUnplacedDice(state)) {
+      sound.playReroll();
+      renderAll();
+    }
   } else if (ev.code === 'Backspace') {
-    if (unplaceFromCell(state, state.cursorCell)) renderAll();
+    if (unplaceFromCell(state, state.cursorCell)) {
+      sound.playUnplace();
+      renderAll();
+    }
   } else if (ev.code === 'Enter' || ev.code === 'Space') {
     if (state.selectedDieId && state.board[state.cursorCell]) {
       placeDieAtCell(state, state.selectedDieId, state.cursorCell);
+      const nextEval = getPreviewEvaluation(state);
+      sound.playPlace(nextEval.linkCount);
+      if (nextEval.linkCount > 0) dismissCoach();
       renderAll();
     } else if (currentPreview.placedCount > 0) {
       handleResolveTurn();
@@ -645,29 +875,38 @@ window.addEventListener('keydown', (ev) => {
   }
 });
 
-// 渲染循环
+// 渲染循环（暂停时停止逻辑更新，保留渲染）
 let lastTime = performance.now();
 function loop(now) {
   const dt = Math.min((now - lastTime) / 1000, 0.05);
   lastTime = now;
   renderer.resize();
-  renderer.update(dt);
+  if (!state.paused && !state.showGuide) {
+    renderer.update(dt);
+  }
   renderer.render(state, currentPreview);
   requestAnimationFrame(loop);
 }
 
 window.addEventListener('resize', () => renderer.resize());
 
-// 只读调试视图（便于验收脚本读取状态，不修改逻辑）
+// 只读状态接口（供本地验收脚本检查）
 window.__DICE_DELVE__ = {
   getState: () => ({
     version: GAME_CONFIG.version,
+    maxFloors: GAME_CONFIG.maxFloors,
+    difficulty: state.difficulty,
     screen: state.screen,
+    paused: state.paused,
+    muted: sound.isMuted(),
+    showGuide: state.showGuide,
     floor: state.floor,
     battleIndex: state.battleIndex,
     turn: state.turn,
     score: state.score,
+    bestScore: state.meta.bestScore,
     heroHp: state.hero.hp,
+    heroMaxHp: state.hero.maxHp,
     enemyHp: state.enemy?.hp ?? null,
     linkCount: currentPreview.linkCount,
     placedCount: currentPreview.placedCount,
