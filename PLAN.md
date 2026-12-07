@@ -17,7 +17,7 @@
 - [x] 本地可玩：按 `README.md` 的命令启动，能完成该阶段核心操作
 - [x] 390×844 触屏可操作，无横向溢出（P2 起还要跑 844×390 横屏）
 - [x] 0 console error / 0 pageerror
-- [ ] 已 push，`https://3shisan3.github.io/dice-delve/?v=<ts>` 返回 200 且是新内容
+- [x] 已 push，`https://3shisan3.github.io/dice-delve/?v=<ts>` 返回 200 且是新内容
 
 ## P0 可玩骨架（一班内完成）
 
