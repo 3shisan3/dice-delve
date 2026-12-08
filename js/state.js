@@ -3,7 +3,7 @@ import { DIFFICULTIES, FLOORS, RELICS, SLATES, createStarterBoard } from './data
 import { evaluateBoard } from './synergy.js';
 
 export const GAME_CONFIG = {
-  version: '0.2.0-p1',
+  version: '0.3.0-p2',
   maxFloors: 3, // 三层地牢共 15 场战斗
   baseDiceCount: 4,
   saveKey: 'dd_save_v1',
@@ -27,6 +27,7 @@ export function loadMeta() {
     const raw = window.localStorage.getItem(GAME_CONFIG.saveKey);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return fallback;
     return { ...fallback, ...parsed };
   } catch {
     return fallback;
@@ -411,7 +412,7 @@ export function generateRewardChoices(state) {
       kind: 'slate',
       slateType: pickSlateId,
       level: highTier ? 2 : 1,
-      icon: slateDef.icon,
+      iconImg: slateDef.iconImg,
       title: `石板：${slateDef.name}${highTier ? ' Lv.2' : ''}`,
       desc: slateDef.desc(highTier ? 2 : 1),
       tag: '嵌入/升级棋盘',
@@ -424,7 +425,7 @@ export function generateRewardChoices(state) {
     choices.push({
       kind: 'relic',
       relicId,
-      icon: r.icon,
+      iconImg: r.iconImg,
       title: `遗物：${r.name}`,
       desc: r.desc,
       tag: '永久被动',
@@ -436,7 +437,7 @@ export function generateRewardChoices(state) {
       kind: 'slate',
       slateType: altSlateId,
       level: 2,
-      icon: s2.icon,
+      iconImg: s2.iconImg,
       title: `强化石板：${s2.name} Lv.2`,
       desc: s2.desc(2),
       tag: 'Lv.2 强力石板',
@@ -447,7 +448,7 @@ export function generateRewardChoices(state) {
     kind: 'heal',
     heal: 14,
     maxHpGain: 4,
-    icon: '🏕️',
+    iconImg: './assets/icons/icon-siphon.png',
     title: '营火休整',
     desc: '最大生命 +4，并立即回复 14 点生命',
     tag: '续航强化',
@@ -460,13 +461,15 @@ export function advanceToNextBattle(state) {
   const floorDef = FLOORS[state.floor - 1];
   let nextFloor = state.floor;
   let nextIdx = state.battleIndex + 1;
+  let floorChanged = false;
   if (nextIdx >= floorDef.enemies.length) {
     nextFloor++;
     nextIdx = 0;
-    // 跨层自动休整
+    floorChanged = true;
     state.hero.maxHp += 4;
     state.hero.hp = Math.min(state.hero.maxHp, state.hero.hp + 14);
   }
   state.screen = 'battle';
   setupBattle(state, nextFloor, nextIdx);
+  return { floorChanged, floor: nextFloor, battleIndex: nextIdx };
 }

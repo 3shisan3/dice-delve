@@ -12,16 +12,22 @@
     <header class="hud-bar">
       <div class="hud-stats">
         <span class="hud-pill floor" id="hudProgress">1/3层 · 1/5</span>
-        <span class="hud-pill score">分 <strong id="score">0</strong></span>
+        <span class="hud-pill score">
+          <img class="px-icon sm" src="./assets/icons/icon-star.png" alt="">
+          分 <strong id="score">0</strong>
+        </span>
         <span class="hud-pill best">最 <strong id="bestScore">0</strong></span>
-        <span class="hud-pill hp" id="hudHp">♥ 44/44</span>
+        <span class="hud-pill hp">
+          <img class="px-icon sm" src="./assets/icons/icon-heart.png" alt="">
+          <span id="hudHp">44/44</span>
+        </span>
         <span class="hud-pill turn" id="hudTurn">回 1</span>
       </div>
       <div class="hud-actions">
-        <button class="icon-btn" id="btnGuide" title="玩法规则 (H)" aria-label="规则">❓</button>
-        <button class="icon-btn" id="btnMute" title="静音切换 (M)" aria-label="静音">🔊</button>
-        <button class="icon-btn" id="btnPause" title="暂停游戏 (P)" aria-label="暂停">⏸</button>
-        <button class="icon-btn" id="btnRestartTop" title="重新开始" aria-label="重开">↻</button>
+        <button class="icon-btn" id="btnGuide" title="玩法规则 (H)" aria-label="规则">规则</button>
+        <button class="icon-btn" id="btnMute" title="静音切换 (M)" aria-label="静音">音效</button>
+        <button class="icon-btn" id="btnPause" title="暂停游戏 (P)" aria-label="暂停">暂停</button>
+        <button class="icon-btn" id="btnRestartTop" title="重新开始" aria-label="重开">重开</button>
       </div>
     </header>
 
@@ -35,11 +41,26 @@
       <!-- 实时连携与输出预览 -->
       <section class="preview-bar area-preview">
         <div class="preview-metrics" id="previewMetrics">
-          <span class="metric dmg">⚔️ <strong id="pvDmg">0</strong></span>
-          <span class="metric shd">🛡️ <strong id="pvShd">0</strong></span>
-          <span class="metric psn hidden" id="pvPsnWrap">☠️ <strong id="pvPsn">0</strong></span>
-          <span class="metric heal hidden" id="pvHealWrap">💚 <strong id="pvHeal">0</strong></span>
-          <span class="metric link" id="pvLink">⚡ 连携 ×0</span>
+          <span class="metric dmg">
+            <img class="px-icon sm" src="./assets/icons/icon-blade.png" alt="">
+            <strong id="pvDmg">0</strong>
+          </span>
+          <span class="metric shd">
+            <img class="px-icon sm" src="./assets/icons/icon-shield.png" alt="">
+            <strong id="pvShd">0</strong>
+          </span>
+          <span class="metric psn hidden" id="pvPsnWrap">
+            <img class="px-icon sm" src="./assets/icons/icon-venom.png" alt="">
+            <strong id="pvPsn">0</strong>
+          </span>
+          <span class="metric heal hidden" id="pvHealWrap">
+            <img class="px-icon sm" src="./assets/icons/icon-siphon.png" alt="">
+            <strong id="pvHeal">0</strong>
+          </span>
+          <span class="metric link" id="pvLink">
+            <img class="px-icon sm" src="./assets/icons/icon-star.png" alt="">
+            <span id="pvLinkText">连携 ×0</span>
+          </span>
         </div>
         <div class="combat-log" id="combatLog">把骰子嵌进相邻石板，触发连携加成！</div>
       </section>
@@ -47,8 +68,8 @@
       <!-- 3x3 符文石板棋盘 -->
       <section class="board-section area-board">
         <div class="coach-banner hidden" id="coachBanner">
-          <span>💡 <strong>首次引导</strong>：点下方骰子，再点相邻石板（如中间剑板 + 上方棱镜），即可点亮连携翻倍！</span>
-          <button class="icon-btn mini" id="btnDismissCoach">知道了</button>
+          <span id="coachText"><strong>新手引导</strong>：点击或拖拽下方骰子到发光石板，邻接嵌入触发连携！</span>
+          <button class="icon-btn mini" id="btnDismissCoach">关闭</button>
         </div>
         <div class="install-banner hidden" id="installBanner">
           <span id="installBannerText">点击任意格子安装新石板</span>
@@ -64,8 +85,14 @@
       <section class="controls-panel area-controls">
         <div class="dice-tray" id="diceTray"></div>
         <div class="action-row">
-          <button class="btn-secondary" id="btnReroll">🎲 重掷 (<span id="rerollCount">2</span>)</button>
-          <button class="btn-primary" id="btnResolve">⚡ 发动符文</button>
+          <button class="btn-secondary" id="btnReroll">
+            <img class="px-icon" src="./assets/dice/die-white-5.png" alt="">
+            <span>重掷 (<span id="rerollCount">2</span>)</span>
+          </button>
+          <button class="btn-primary" id="btnResolve">
+            <img class="px-icon" src="./assets/icons/icon-bolt.png" alt="">
+            <span id="btnResolveText">发动符文</span>
+          </button>
         </div>
         <div class="relic-bar" id="relicBar"></div>
       </section>
@@ -75,38 +102,51 @@
   <!-- 开始界面 -->
   <div class="overlay" id="overlayStart">
     <div class="modal-card">
+      <div class="modal-hero-row">
+        <img class="hero-emblem" src="./assets/sprite-hero.png" alt="勇者">
+        <img class="hero-emblem dice" src="./assets/dice/die-red-6.png" alt="魔骰">
+        <img class="hero-emblem" src="./assets/sprite-archon.png" alt="魔主">
+      </div>
       <span class="modal-badge">三层地牢 · 15 场战斗 · 符文连携</span>
-      <h1 class="modal-title">🎲 骰子地牢</h1>
-      <p class="modal-sub">将骰子嵌入 3×3 符文石板，用<strong>邻接连携</strong>打出爆发伤害与护盾，构筑专属石板与遗物，征服三层地牢！</p>
+      <h1 class="modal-title">骰子地牢</h1>
+      <img class="fantasy-divider" src="./assets/ui/divider.png" alt="">
+      <p class="modal-sub">将骰子嵌入 3×3 符文石板，用<strong>邻接连携</strong>打出爆发伤害与护盾，构筑石板与遗物，征服三层地牢！</p>
 
       <div class="meta-strip" id="startMetaStrip">
-        <span>🏆 最高分 <strong id="startBestScore">0</strong></span>
-        <span>🗺️ 最深 <strong id="startBestProg">未探索</strong></span>
-        <span>⚔️ 通关 <strong id="startWins">0</strong></span>
+        <span><img class="px-icon sm" src="./assets/icons/icon-star.png" alt=""> 最高分 <strong id="startBestScore">0</strong></span>
+        <span><img class="px-icon sm" src="./assets/icons/icon-flag.png" alt=""> 最深 <strong id="startBestProg">未探索</strong></span>
+        <span><img class="px-icon sm" src="./assets/icons/icon-chest.png" alt=""> 通关 <strong id="startWins">0</strong></span>
       </div>
 
       <div class="diff-picker" id="diffPicker" role="group" aria-label="选择难度">
-        <button type="button" class="diff-btn" data-diff="novice">🌱 见习</button>
-        <button type="button" class="diff-btn active" data-diff="standard">⚔️ 冒险</button>
-        <button type="button" class="diff-btn" data-diff="nightmare">🔥 噩梦</button>
+        <button type="button" class="diff-btn" data-diff="novice">
+          <img class="px-icon sm" src="./assets/icons/icon-shield.png" alt="">见习
+        </button>
+        <button type="button" class="diff-btn active" data-diff="standard">
+          <img class="px-icon sm" src="./assets/icons/icon-blade.png" alt="">冒险
+        </button>
+        <button type="button" class="diff-btn" data-diff="nightmare">
+          <img class="px-icon sm" src="./assets/icons/icon-axe.png" alt="">噩梦
+        </button>
       </div>
       <p class="diff-desc" id="diffDesc">生命 44 · 重掷 2 次 · 标准地牢（得分 ×1.25）</p>
 
       <div class="synergy-tips">
         <div class="tip-box">
-          <strong>✨ 同点共振 (+3)</strong>
+          <strong>同点共振 (+3)</strong>
           相邻嵌同点数骰子，双方效果各 +3！
         </div>
         <div class="tip-box">
-          <strong>🌊 顺子导流 (+2 / +1盾)</strong>
+          <strong>顺子导流 (+2 / +1盾)</strong>
           相邻点数差 1，双方 +2 并 +1 护盾！
         </div>
       </div>
 
       <div class="modal-btn-row">
-        <button class="btn-secondary" id="btnStartGuide">📖 15秒上手</button>
-        <button class="btn-primary" id="btnStart">⚔️ 踏入地牢</button>
+        <button class="btn-secondary" id="btnStartGuide">15秒上手</button>
+        <button class="btn-primary" id="btnStart">踏入地牢</button>
       </div>
+      <div class="version-foot" id="versionBadge">v0.3.0-p2</div>
     </div>
   </div>
 
@@ -114,13 +154,14 @@
   <div class="overlay hidden" id="overlayPause">
     <div class="modal-card compact">
       <span class="modal-badge">游戏已暂停</span>
-      <h2 class="modal-title">⏸ 符文祭坛休整</h2>
+      <h2 class="modal-title">符文祭坛休整</h2>
+      <img class="fantasy-divider" src="./assets/ui/divider.png" alt="">
       <p class="modal-sub" id="pauseSub">切回前台后点击继续即可恢复当前回合。</p>
       <div class="pause-actions">
-        <button class="btn-primary" id="btnResume">▶ 继续战斗</button>
-        <button class="btn-secondary" id="btnPauseMute">🔊 音效：开启</button>
-        <button class="btn-secondary" id="btnPauseGuide">📖 查看玩法规则</button>
-        <button class="btn-secondary" id="btnPauseRestart">↻ 重新开始本局</button>
+        <button class="btn-primary" id="btnResume">继续战斗</button>
+        <button class="btn-secondary" id="btnPauseMute">音效：开启</button>
+        <button class="btn-secondary" id="btnPauseGuide">查看玩法规则</button>
+        <button class="btn-secondary" id="btnPauseRestart">重新开始本局</button>
       </div>
     </div>
   </div>
@@ -129,15 +170,16 @@
   <div class="overlay hidden" id="overlayGuide">
     <div class="modal-card">
       <span class="modal-badge">15 秒速懂规则</span>
-      <h2 class="modal-title">📖 符文连携指南</h2>
+      <h2 class="modal-title">符文连携指南</h2>
+      <img class="fantasy-divider" src="./assets/ui/divider.png" alt="">
       <div class="guide-steps">
         <div class="guide-step">
           <span class="step-num">1</span>
-          <div><strong>选骰嵌入</strong>：点下方骰子再点 3×3 棋盘石板（也可直接拖拽；点已嵌骰子可取回）。</div>
+          <div><strong>选骰嵌入</strong>：点下方骰子再点 3×3 棋盘石板（也支持直接拖拽嵌骰或拖到另一格换位；轻点已嵌骰子可取回）。</div>
         </div>
         <div class="guide-step">
           <span class="step-num">2</span>
-          <div><strong>邻接连携</strong>：上下左右相邻的已嵌骰子会触发<strong>同点共振 (+3)</strong>、<strong>顺子导流 (+2/+1盾)</strong> 以及 💠棱镜 / 🔥增幅 / ⚡雷链 / 💚汲魂光环！</div>
+          <div><strong>邻接连携</strong>：上下左右相邻的已嵌骰子会触发<strong>同点共振 (+3)</strong>、<strong>顺子导流 (+2/+1盾)</strong> 以及棱镜 / 增幅 / 雷链 / 汲魂光环！</div>
         </div>
         <div class="guide-step">
           <span class="step-num">3</span>
@@ -147,7 +189,7 @@
       <div class="guide-keys">
         键盘：<code>1-5</code> 选骰 · <code>方向/WASD</code> 移动 · <code>回车/空格</code> 嵌骰/发动 · <code>R</code> 重掷 · <code>P/Esc</code> 暂停 · <code>M</code> 静音
       </div>
-      <button class="btn-primary" id="btnCloseGuide">✅ 明白了，继续</button>
+      <button class="btn-primary" id="btnCloseGuide">明白了，继续</button>
     </div>
   </div>
 
@@ -156,6 +198,7 @@
     <div class="modal-card">
       <span class="modal-badge" id="rewardBadge">战斗胜利</span>
       <h2 class="modal-title" id="rewardTitle">选择构筑奖励</h2>
+      <img class="fantasy-divider" src="./assets/ui/divider.png" alt="">
       <p class="modal-sub" id="rewardSub">强化你的符文棋盘或获取地牢遗物，迎接下一位强敌。</p>
       <div class="reward-list" id="rewardList"></div>
       <button class="btn-secondary" id="btnSkipReward">跳过并进入下一战</button>
@@ -165,8 +208,12 @@
   <!-- 胜利 / 失败结算界面 -->
   <div class="overlay hidden" id="overlayEnd">
     <div class="modal-card">
+      <div class="modal-hero-row">
+        <img class="hero-emblem" id="endEmblem" src="./assets/icons/icon-chest.png" alt="">
+      </div>
       <span class="modal-badge" id="endBadge">挑战结束</span>
       <h2 class="modal-title" id="endTitle">地牢探索结束</h2>
+      <img class="fantasy-divider" src="./assets/ui/divider.png" alt="">
       <p class="modal-sub" id="endSub"></p>
       <div class="summary-grid">
         <div class="summary-box">
@@ -182,7 +229,7 @@
           <div class="v" id="endStats">0 / 0</div>
         </div>
       </div>
-      <button class="btn-primary" id="btnPlayAgain">↻ 再来一局</button>
+      <button class="btn-primary" id="btnPlayAgain">再来一局</button>
     </div>
   </div>
 

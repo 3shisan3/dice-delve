@@ -1,4 +1,4 @@
-// 骰子地牢 (Dice Delve) — 主控制器、P1 完整循环、音效、暂停/静音与新手引导
+// 骰子地牢 (Dice Delve) — 主控制器、触屏拖放、性能预算、新手引导与边界异常加固
 import { sound } from './audio.js';
 import { DIFFICULTIES, FLOORS, RELICS, SLATES } from './data.js';
 import { ArenaRenderer } from './renderer.js';
@@ -20,22 +20,25 @@ import {
   unplaceFromCell,
 } from './state.js';
 
-const PIP_MAP = {
-  1: [4],
-  2: [2, 6],
-  3: [2, 4, 6],
-  4: [0, 2, 6, 8],
-  5: [0, 2, 4, 6, 8],
-  6: [0, 2, 3, 5, 6, 8],
-};
-
 const state = createInitialState();
 sound.setMuted(!!state.meta.muted);
 let runGeneration = 0;
+let activeDragCleanup = null;
+let lastPlacedCell = -1;
+let rerollAnimToken = 0;
+let lastRenderedScore = 0;
+let suppressCellClickUntil = 0;
+
+// 性能采样窗口（滚动最近 90 帧）
+const perfStats = {
+  deltas: [],
+  longFrames: 0,
+};
 
 const dom = {
   hudProgress: document.getElementById('hudProgress'),
   score: document.getElementById('score'),
+  scorePill: document.querySelector('.hud-pill.score'),
   bestScore: document.getElementById('bestScore'),
   hudHp: document.getElementById('hudHp'),
   hudTurn: document.getElementById('hudTurn'),
@@ -51,8 +54,10 @@ const dom = {
   pvHealWrap: document.getElementById('pvHealWrap'),
   pvHeal: document.getElementById('pvHeal'),
   pvLink: document.getElementById('pvLink'),
+  pvLinkText: document.getElementById('pvLinkText'),
   combatLog: document.getElementById('combatLog'),
   coachBanner: document.getElementById('coachBanner'),
+  coachText: document.getElementById('coachText'),
   btnDismissCoach: document.getElementById('btnDismissCoach'),
   installBanner: document.getElementById('installBanner'),
   installBannerText: document.getElementById('installBannerText'),
@@ -63,6 +68,7 @@ const dom = {
   btnReroll: document.getElementById('btnReroll'),
   rerollCount: document.getElementById('rerollCount'),
   btnResolve: document.getElementById('btnResolve'),
+  btnResolveText: document.getElementById('btnResolveText'),
   relicBar: document.getElementById('relicBar'),
   overlayStart: document.getElementById('overlayStart'),
   startBestScore: document.getElementById('startBestScore'),
@@ -72,6 +78,7 @@ const dom = {
   diffDesc: document.getElementById('diffDesc'),
   btnStartGuide: document.getElementById('btnStartGuide'),
   btnStart: document.getElementById('btnStart'),
+  versionBadge: document.getElementById('versionBadge'),
   overlayPause: document.getElementById('overlayPause'),
   pauseSub: document.getElementById('pauseSub'),
   btnResume: document.getElementById('btnResume'),
@@ -87,6 +94,7 @@ const dom = {
   rewardList: document.getElementById('rewardList'),
   btnSkipReward: document.getElementById('btnSkipReward'),
   overlayEnd: document.getElementById('overlayEnd'),
+  endEmblem: document.getElementById('endEmblem'),
   endBadge: document.getElementById('endBadge'),
   endTitle: document.getElementById('endTitle'),
   endSub: document.getElementById('endSub'),
@@ -99,6 +107,24 @@ const dom = {
 const renderer = new ArenaRenderer(dom.arenaCanvas);
 let currentPreview = getPreviewEvaluation(state);
 
+if (dom.versionBadge) {
+  dom.versionBadge.textContent = `v${GAME_CONFIG.version}`;
+}
+
+function cancelActiveDrag() {
+  if (typeof activeDragCleanup === 'function') {
+    const fn = activeDragCleanup;
+    activeDragCleanup = null;
+    fn();
+  }
+}
+
+function clearDragHover() {
+  dom.boardGrid.querySelectorAll('.slate-cell.drag-hover').forEach((el) => {
+    el.classList.remove('drag-hover');
+  });
+}
+
 function waitGameMs(ms, myGen) {
   return new Promise((resolve) => {
     let elapsed = 0;
@@ -109,7 +135,7 @@ function waitGameMs(ms, myGen) {
         return;
       }
       if (!state.paused && !state.showGuide) {
-        elapsed += Math.min(now - last, 50);
+        elapsed += Math.min(Math.max(0, now - last), 50);
       }
       last = now;
       if (elapsed >= ms) {
@@ -122,28 +148,93 @@ function waitGameMs(ms, myGen) {
   });
 }
 
-function createDieFaceEl(value, small = false) {
+function createDieFaceEl(value, { small = false, boosted = false, pop = false, tumble = false } = {}) {
   const el = document.createElement('div');
-  el.className = small ? 'die-face small' : 'die-face';
+  const cls = ['die-face'];
+  if (small) cls.push('small');
+  if (pop) cls.push('pop');
+  if (tumble) cls.push('tumble');
+  el.className = cls.join(' ');
   el.dataset.val = String(value);
-  const active = new Set(PIP_MAP[value] || [4]);
-  for (let i = 0; i < 9; i++) {
-    const pip = document.createElement('span');
-    pip.className = active.has(i) ? 'pip on' : 'pip';
-    el.appendChild(pip);
-  }
+
+  const img = document.createElement('img');
+  const clamped = Math.max(1, Math.min(6, Number(value) || 1));
+  img.src = boosted ? `./assets/dice/die-red-${clamped}.png` : `./assets/dice/die-white-${clamped}.png`;
+  img.alt = `${clamped}点骰子`;
+  img.draggable = false;
+  el.appendChild(img);
   return el;
+}
+
+function createIconImg(src, sizeClass = 'sm') {
+  const img = document.createElement('img');
+  img.className = sizeClass ? `px-icon ${sizeClass}` : 'px-icon';
+  img.src = src;
+  img.alt = '';
+  img.draggable = false;
+  return img;
+}
+
+function getCoachHintState() {
+  const active =
+    state.screen === 'battle' &&
+    !state.pendingSlate &&
+    !state.coachDismissed &&
+    state.floor === 1 &&
+    state.battleIndex === 0 &&
+    state.turn === 1;
+  if (!active) return { show: false, targetCell: -1, pulseResolve: false, html: '' };
+
+  if (currentPreview.placedCount === 0) {
+    return {
+      show: true,
+      targetCell: 4,
+      pulseResolve: false,
+      html: '<strong>新手引导 (1/3)</strong>：点击或拖一颗骰子到发光的【剑板】！',
+    };
+  }
+  if (currentPreview.linkCount === 0) {
+    // 找一个与已嵌骰子相邻的空石板提示
+    const placedIdx = state.placedDice.findIndex((d) => d !== null);
+    const candidates = [1, 3, 5, 4, 0, 2, 7];
+    let target = 1;
+    for (const c of candidates) {
+      if (!state.board[c] || state.placedDice[c]) continue;
+      if (placedIdx >= 0) {
+        const dr = Math.abs(Math.floor(placedIdx / 3) - Math.floor(c / 3));
+        const dc = Math.abs((placedIdx % 3) - (c % 3));
+        if (dr + dc === 1) {
+          target = c;
+          break;
+        }
+      }
+    }
+    return {
+      show: true,
+      targetCell: target,
+      pulseResolve: false,
+      html: '<strong>新手引导 (2/3)</strong>：再把骰子嵌进相邻发光格，点亮连携加成！',
+    };
+  }
+  return {
+    show: true,
+    targetCell: -1,
+    pulseResolve: true,
+    html: '<strong>新手引导 (3/3)</strong>：已点亮邻接连携！点【发动符文】攻击敌人！',
+  };
 }
 
 function renderAll() {
   currentPreview = getPreviewEvaluation(state);
+  const coach = getCoachHintState();
   renderHud();
   renderPreview();
-  renderBoard();
+  renderBoard(coach);
   renderSynergyLinks();
-  renderDiceTray();
+  renderDiceTray(coach);
   renderRelics();
   renderOverlays();
+  lastPlacedCell = -1;
 }
 
 function renderHud() {
@@ -151,15 +242,22 @@ function renderHud() {
   const totalBattles = floorDef.enemies.length;
   dom.hudProgress.textContent = `${state.floor}/${GAME_CONFIG.maxFloors}层 · ${state.battleIndex + 1}/${totalBattles}`;
   dom.score.textContent = String(state.score);
+  if (state.score > lastRenderedScore && dom.scorePill) {
+    dom.scorePill.classList.remove('pop');
+    void dom.scorePill.offsetWidth;
+    dom.scorePill.classList.add('pop');
+  }
+  lastRenderedScore = state.score;
+
   dom.bestScore.textContent = String(state.meta.bestScore || 0);
-  dom.hudHp.textContent = `♥ ${state.hero.hp}/${state.hero.maxHp}`;
+  dom.hudHp.textContent = `${state.hero.hp}/${state.hero.maxHp}`;
   dom.hudTurn.textContent = `回 ${state.turn}`;
 
   const muted = sound.isMuted();
-  dom.btnMute.textContent = muted ? '🔇' : '🔊';
+  dom.btnMute.textContent = muted ? '静音' : '音效';
   dom.btnMute.classList.toggle('muted-on', muted);
   dom.btnMute.title = muted ? '取消静音 (M)' : '静音 (M)';
-  dom.btnPauseMute.textContent = muted ? '🔇 音效：已静音' : '🔊 音效：开启';
+  dom.btnPauseMute.textContent = muted ? '音效：已静音' : '音效：开启';
   dom.btnPause.disabled = state.screen !== 'battle' && state.screen !== 'reward';
 }
 
@@ -174,28 +272,24 @@ function renderPreview() {
   dom.pvHealWrap.classList.toggle('hidden', p.totalHeal <= 0);
   dom.pvHeal.textContent = String(p.totalHeal);
 
-  dom.pvLink.textContent = `⚡ 连携 ×${p.linkCount}`;
+  dom.pvLinkText.textContent = `连携 ×${p.linkCount}`;
   dom.pvLink.classList.toggle('hot', p.linkCount > 0);
   dom.combatLog.textContent = state.combatLog;
 }
 
-function renderBoard() {
+function renderBoard(coach) {
   dom.boardGrid.innerHTML = '';
   const installing = !!state.pendingSlate;
 
-  const showCoach =
-    state.screen === 'battle' &&
-    !installing &&
-    !state.coachDismissed &&
-    state.floor === 1 &&
-    state.battleIndex === 0 &&
-    state.turn === 1;
-  dom.coachBanner.classList.toggle('hidden', !showCoach);
+  dom.coachBanner.classList.toggle('hidden', !coach.show);
+  if (coach.show) {
+    dom.coachText.innerHTML = coach.html;
+  }
 
   dom.installBanner.classList.toggle('hidden', !installing);
   if (installing) {
     const sDef = SLATES[state.pendingSlate.slateType];
-    dom.installBannerText.textContent = `点击棋盘任意格子安装【${sDef.icon}${sDef.name}】(同类型将升至Lv.2)`;
+    dom.installBannerText.textContent = `点击棋盘任意格子安装【${sDef.name}】(同类型将升至 Lv.2)`;
   }
 
   for (let i = 0; i < 9; i++) {
@@ -208,11 +302,14 @@ function renderBoard() {
     btn.className = 'slate-cell';
     btn.dataset.cell = String(i);
 
-    if (i === state.cursorCell && state.screen === 'battle') {
+    if (i === state.cursorCell && (state.screen === 'battle' || installing)) {
       btn.classList.add('cursor');
     }
     if (state.floor === 2 && i === 4) {
       btn.classList.add('forge-hot');
+    }
+    if (coach.show && coach.targetCell === i) {
+      btn.classList.add('coach-pulse');
     }
 
     if (!slate) {
@@ -229,13 +326,31 @@ function renderBoard() {
 
       const head = document.createElement('div');
       head.className = 'slate-head';
-      head.innerHTML = `<span>${def.icon}${def.short}</span>${slate.level > 1 ? '<span class="slate-lv">Lv2</span>' : ''}`;
+      const headMain = document.createElement('span');
+      headMain.className = 'slate-head-main';
+      headMain.appendChild(createIconImg(def.iconImg, 'sm'));
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = def.short;
+      headMain.appendChild(labelSpan);
+      head.appendChild(headMain);
+      if (slate.level > 1) {
+        const lv = document.createElement('span');
+        lv.className = 'slate-lv';
+        lv.textContent = 'Lv2';
+        head.appendChild(lv);
+      }
       btn.appendChild(head);
 
       const center = document.createElement('div');
       center.className = 'slate-center';
       if (die) {
-        center.appendChild(createDieFaceEl(die.value, true));
+        center.appendChild(
+          createDieFaceEl(die.value, {
+            small: true,
+            boosted: cellEval.bonus > 0,
+            pop: i === lastPlacedCell,
+          })
+        );
       } else {
         const hint = document.createElement('div');
         hint.className = 'slate-hint';
@@ -249,23 +364,33 @@ function renderBoard() {
         out.className = cellEval.bonus > 0 ? 'slate-output boosted' : 'slate-output';
         out.textContent = formatCellOutput(cellEval);
         btn.appendChild(out);
+
+        // 支持直接从棋盘格子拖拽已嵌骰子换位
+        btn.addEventListener('pointerdown', (ev) => {
+          if (state.screen === 'battle' && !state.paused && !state.showGuide && !state.resolving && !state.pendingSlate) {
+            startDiePointer(ev, die, i);
+          }
+        });
       }
     }
 
-    btn.addEventListener('click', () => handleCellClick(i));
+    btn.addEventListener('click', () => {
+      if (performance.now() < suppressCellClickUntil) return;
+      handleCellClick(i);
+    });
     dom.boardGrid.appendChild(btn);
   }
 }
 
 function getShortSlateHint(type, lv) {
   switch (type) {
-    case 'blade': return `⚔️点+${lv === 1 ? 1 : 3}`;
-    case 'shield': return `🛡点+${lv === 1 ? 1 : 3}`;
+    case 'blade': return `伤害 点+${lv === 1 ? 1 : 3}`;
+    case 'shield': return `护盾 点+${lv === 1 ? 1 : 3}`;
     case 'prism': return `邻接+${lv === 1 ? 3 : 5}`;
-    case 'venom': return `☠️毒${lv === 1 ? '' : '+2'}`;
+    case 'venom': return `施毒${lv === 1 ? '点数' : '点+2'}`;
     case 'forge': return `邻攻+${lv === 1 ? 3 : 4}`;
-    case 'siphon': return `邻接回血`;
-    case 'frost': return `🛡+削攻`;
+    case 'siphon': return '邻接回血';
+    case 'frost': return '护盾+削攻';
     case 'bolt': return `每邻+${lv === 1 ? 3 : 4}`;
     default: return '';
   }
@@ -273,11 +398,11 @@ function getShortSlateHint(type, lv) {
 
 function formatCellOutput(c) {
   const parts = [];
-  if (c.damage > 0) parts.push(`⚔${c.damage}`);
-  if (c.shield > 0) parts.push(`🛡${c.shield}`);
-  if (c.poison > 0) parts.push(`☠${c.poison}`);
-  if (c.heal > 0) parts.push(`♥${c.heal}`);
-  if (c.weaken > 0) parts.push(`❄${c.weaken}`);
+  if (c.damage > 0) parts.push(`攻${c.damage}`);
+  if (c.shield > 0) parts.push(`盾${c.shield}`);
+  if (c.poison > 0) parts.push(`毒${c.poison}`);
+  if (c.heal > 0) parts.push(`回${c.heal}`);
+  if (c.weaken > 0) parts.push(`弱${c.weaken}`);
   return parts.join(' ');
 }
 
@@ -298,7 +423,8 @@ function renderSynergyLinks() {
     const dx = p2.x - p1.x;
     const dy = p2.y - p1.y;
     const dist = Math.hypot(dx, dy) || 1;
-    const trim = 24;
+    const isVertical = Math.abs(dy) > Math.abs(dx);
+    const trim = isVertical ? 36 : 28;
     const x1 = p1.x + (dx / dist) * trim;
     const y1 = p1.y + (dy / dist) * trim;
     const x2 = p2.x - (dx / dist) * trim;
@@ -307,6 +433,7 @@ function renderSynergyLinks() {
     const my = (p1.y + p2.y) / 2;
 
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('class', 'synergy-line');
     line.setAttribute('x1', String(x1));
     line.setAttribute('y1', String(y1));
     line.setAttribute('x2', String(x2));
@@ -314,7 +441,6 @@ function renderSynergyLinks() {
     line.setAttribute('stroke', link.color);
     line.setAttribute('stroke-width', '4.5');
     line.setAttribute('stroke-linecap', 'round');
-    line.setAttribute('stroke-opacity', '0.92');
     svg.appendChild(line);
 
     const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
@@ -340,7 +466,7 @@ function renderSynergyLinks() {
   }
 }
 
-function renderDiceTray() {
+function renderDiceTray(coach) {
   dom.diceTray.innerHTML = '';
   const blocked = state.resolving || state.paused || state.showGuide || state.screen !== 'battle';
 
@@ -353,26 +479,35 @@ function renderDiceTray() {
     if (die.placedAt !== null) btn.classList.add('placed');
     btn.disabled = blocked;
 
-    btn.appendChild(createDieFaceEl(die.value, false));
+    btn.appendChild(
+      createDieFaceEl(die.value, {
+        small: false,
+        boosted: false,
+        tumble: rerollAnimToken > 0 && die.placedAt === null,
+      })
+    );
 
     const keyHint = document.createElement('span');
     keyHint.className = 'die-key';
     keyHint.textContent = String(idx + 1);
     btn.appendChild(keyHint);
 
-    btn.addEventListener('pointerdown', (ev) => startDiePointer(ev, die));
+    btn.addEventListener('pointerdown', (ev) => startDiePointer(ev, die, null));
     dom.diceTray.appendChild(btn);
   });
+
+  rerollAnimToken = 0;
 
   const unplacedCount = state.dice.filter((d) => d.placedAt === null).length;
   dom.rerollCount.textContent = String(state.rerollsLeft);
   dom.btnReroll.disabled = blocked || state.rerollsLeft <= 0 || unplacedCount === 0;
 
   dom.btnResolve.disabled = blocked || currentPreview.placedCount === 0;
-  dom.btnResolve.textContent =
+  dom.btnResolve.classList.toggle('coach-pulse', !!(coach && coach.pulseResolve));
+  dom.btnResolveText.textContent =
     currentPreview.placedCount === 0
       ? '请先嵌入骰子'
-      : `⚡ 发动符文 (${currentPreview.totalDamage}伤 / ${currentPreview.totalShield}盾)`;
+      : `发动符文 (${currentPreview.totalDamage}伤 / ${currentPreview.totalShield}盾)`;
 }
 
 function renderRelics() {
@@ -381,7 +516,8 @@ function renderRelics() {
   const modChip = document.createElement('span');
   modChip.className = 'relic-chip';
   modChip.title = floorDef.modifierDesc;
-  modChip.textContent = `🏛️ ${floorDef.modifierName}`;
+  modChip.appendChild(createIconImg('./assets/icons/icon-flag.png', 'sm'));
+  modChip.appendChild(document.createTextNode(floorDef.modifierName));
   dom.relicBar.appendChild(modChip);
 
   for (const id of state.relics) {
@@ -390,7 +526,8 @@ function renderRelics() {
     const chip = document.createElement('span');
     chip.className = 'relic-chip';
     chip.title = r.desc;
-    chip.textContent = `${r.icon} ${r.name}`;
+    chip.appendChild(createIconImg(r.iconImg, 'sm'));
+    chip.appendChild(document.createTextNode(r.name));
     dom.relicBar.appendChild(chip);
   }
 }
@@ -434,7 +571,7 @@ function renderOverlays() {
   if (state.screen === 'reward' && !state.pendingSlate) {
     const isFloorEnd = state.battleIndex >= FLOORS[state.floor - 1].enemies.length - 1;
     dom.rewardBadge.textContent = isFloorEnd
-      ? `🎉 第 ${state.floor} 层领主已击破`
+      ? `第 ${state.floor} 层领主已击破`
       : `第 ${state.floor} 层 · 第 ${state.battleIndex + 1} 战胜利`;
     dom.rewardTitle.textContent = isFloorEnd ? '领取领主战利品，迈向下一层' : '选择 1 项构筑奖励';
     dom.rewardSub.textContent = isFloorEnd
@@ -446,14 +583,26 @@ function renderOverlays() {
       card.type = 'button';
       card.className = 'reward-card';
       card.dataset.rewardIdx = String(idx);
-      card.innerHTML = `
-        <span class="reward-icon">${choice.icon}</span>
-        <div class="reward-info">
-          <div class="reward-title">${choice.title}</div>
-          <div class="reward-desc">${choice.desc}</div>
-        </div>
-        <span class="reward-tag">${choice.tag}</span>
-      `;
+
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'reward-icon-wrap';
+      iconWrap.appendChild(createIconImg(choice.iconImg, 'lg'));
+
+      const info = document.createElement('div');
+      info.className = 'reward-info';
+      const t = document.createElement('div');
+      t.className = 'reward-title';
+      t.textContent = choice.title;
+      const d = document.createElement('div');
+      d.className = 'reward-desc';
+      d.textContent = choice.desc;
+      info.append(t, d);
+
+      const tag = document.createElement('span');
+      tag.className = 'reward-tag';
+      tag.textContent = choice.tag;
+
+      card.append(iconWrap, info, tag);
       card.addEventListener('click', () => handleRewardPick(choice));
       dom.rewardList.appendChild(card);
     });
@@ -465,12 +614,14 @@ function renderOverlays() {
   if (isEnd) {
     const diff = DIFFICULTIES[state.difficulty] || DIFFICULTIES.standard;
     if (state.screen === 'victory') {
+      dom.endEmblem.src = './assets/icons/icon-chest.png';
       dom.endBadge.textContent = `${diff.badge} · 三层全破`;
-      dom.endTitle.textContent = '🏆 凯旋归来！';
-      dom.endSub.textContent = `你凭符文邻接连携征服了三层地牢全部 15 场战斗与骰运魔主！`;
+      dom.endTitle.textContent = '凯旋归来！';
+      dom.endSub.textContent = '你凭符文邻接连携征服了三层地牢全部 15 场战斗与骰运魔主！';
     } else {
+      dom.endEmblem.src = './assets/sprite-skeleton.png';
       dom.endBadge.textContent = `${diff.badge} · 探索失败`;
-      dom.endTitle.textContent = '💀 力竭倒下';
+      dom.endTitle.textContent = '力竭倒下';
       dom.endSub.textContent = `止步于第 ${state.floor} 层第 ${state.battleIndex + 1} 战（${state.enemy?.name || ''}），重整符文再来一局！`;
     }
     dom.endScore.textContent = String(state.score);
@@ -491,6 +642,7 @@ function togglePause(forceVal = null) {
   if (state.screen !== 'battle' && state.screen !== 'reward') return;
   const next = forceVal === null ? !state.paused : !!forceVal;
   if (next === state.paused) return;
+  cancelActiveDrag();
   state.paused = next;
   renderAll();
 }
@@ -505,14 +657,27 @@ function toggleMute() {
 }
 
 function openGuide() {
+  cancelActiveDrag();
   state.showGuide = true;
-  dismissCoach();
   renderAll();
 }
 
 function closeGuide() {
   state.showGuide = false;
   renderAll();
+}
+
+function triggerBattleEntryBanner(floorChanged = false) {
+  const floorDef = FLOORS[state.floor - 1] || FLOORS[0];
+  const enemy = state.enemy;
+  if (!enemy) return;
+  if (floorChanged || state.battleIndex === 0) {
+    renderer.triggerTransition(floorDef.name, `第 ${state.battleIndex + 1} 战 · ${enemy.name}`, floorDef.accent);
+  } else if (enemy.isBoss) {
+    renderer.triggerTransition(`领主降临 · ${enemy.name}`, floorDef.name, '#fbbf24');
+  } else {
+    renderer.triggerTransition(`第 ${state.battleIndex + 1} 战 · ${enemy.name}`, floorDef.shortName, floorDef.accent);
+  }
 }
 
 // 交互处理
@@ -530,8 +695,9 @@ function handleCellClick(cellIdx) {
     }
     state.pendingSlate = null;
     sound.playReward();
-    advanceToNextBattle(state);
+    const adv = advanceToNextBattle(state);
     renderer.resetFx();
+    triggerBattleEntryBanner(adv.floorChanged);
     renderAll();
     return;
   }
@@ -546,9 +712,9 @@ function handleCellClick(cellIdx) {
       sound.playUnplace();
     } else {
       placeDieAtCell(state, state.selectedDieId, cellIdx);
+      lastPlacedCell = cellIdx;
       const nextEval = getPreviewEvaluation(state);
       sound.playPlace(nextEval.linkCount);
-      if (nextEval.linkCount > 0) dismissCoach();
     }
   } else if (existingDie) {
     unplaceFromCell(state, cellIdx);
@@ -558,7 +724,7 @@ function handleCellClick(cellIdx) {
 }
 
 function handleRewardPick(choice) {
-  if (state.screen !== 'reward' || state.paused || state.showGuide) return;
+  if (state.screen !== 'reward' || state.paused || state.showGuide || state.pendingSlate) return;
   if (choice.kind === 'slate') {
     state.pendingSlate = choice;
     state.combatLog = `点击棋盘任意格子安装【${choice.title}】`;
@@ -575,13 +741,16 @@ function handleRewardPick(choice) {
     state.hero.hp = Math.min(state.hero.maxHp, state.hero.hp + choice.heal);
   }
   sound.playReward();
-  advanceToNextBattle(state);
+  const adv = advanceToNextBattle(state);
   renderer.resetFx();
+  triggerBattleEntryBanner(adv.floorChanged);
   renderAll();
 }
 
-function startDiePointer(ev, die) {
+function startDiePointer(ev, die, fromCellIdx = null) {
   if (state.screen !== 'battle' || state.paused || state.showGuide || state.resolving) return;
+  if (ev.button !== undefined && ev.button !== 0) return;
+  cancelActiveDrag();
   ev.preventDefault();
 
   const startX = ev.clientX;
@@ -591,15 +760,23 @@ function startDiePointer(ev, die) {
 
   const onMove = (mEv) => {
     const dist = Math.hypot(mEv.clientX - startX, mEv.clientY - startY);
-    if (!dragged && dist > 10) {
+    if (!dragged && dist > 9) {
       dragged = true;
-      ghost = createDieFaceEl(die.value, false);
+      ghost = createDieFaceEl(die.value, { small: false, boosted: false });
       ghost.classList.add('drag-ghost');
       document.body.appendChild(ghost);
     }
     if (ghost) {
       ghost.style.left = `${mEv.clientX}px`;
       ghost.style.top = `${mEv.clientY}px`;
+      clearDragHover();
+      const targetEl = document.elementFromPoint(mEv.clientX, mEv.clientY)?.closest('.slate-cell');
+      if (targetEl && targetEl.dataset.cell !== undefined) {
+        const idx = Number(targetEl.dataset.cell);
+        if (state.board[idx]) {
+          targetEl.classList.add('drag-hover');
+        }
+      }
     }
   };
 
@@ -607,26 +784,54 @@ function startDiePointer(ev, die) {
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onCancel);
-    if (ghost) ghost.remove();
+    clearDragHover();
+    if (ghost) {
+      ghost.remove();
+      ghost = null;
+    }
+    if (activeDragCleanup === cleanup) {
+      activeDragCleanup = null;
+    }
   };
 
   const onUp = (uEv) => {
     cleanup();
+    if (state.screen !== 'battle' || state.paused || state.showGuide || state.resolving) return;
+
     if (dragged) {
+      suppressCellClickUntil = performance.now() + 260;
       const targetEl = document.elementFromPoint(uEv.clientX, uEv.clientY)?.closest('.slate-cell');
       if (targetEl && targetEl.dataset.cell !== undefined) {
         const idx = Number(targetEl.dataset.cell);
         if (state.board[idx]) {
           placeDieAtCell(state, die.id, idx);
+          lastPlacedCell = idx;
           state.cursorCell = idx;
           const nextEval = getPreviewEvaluation(state);
           sound.playPlace(nextEval.linkCount);
-          if (nextEval.linkCount > 0) dismissCoach();
           renderAll();
           return;
         }
       }
+      // 从棋盘拖出到空白区 -> 取回骰子
+      if (fromCellIdx !== null) {
+        unplaceFromCell(state, fromCellIdx);
+        sound.playUnplace();
+        renderAll();
+        return;
+      }
+      return;
     }
+
+    // 轻点行为
+    if (fromCellIdx !== null) {
+      suppressCellClickUntil = performance.now() + 220;
+      unplaceFromCell(state, fromCellIdx);
+      sound.playUnplace();
+      renderAll();
+      return;
+    }
+
     if (selectDie(state, die.id)) {
       sound.playSelect();
       renderAll();
@@ -635,6 +840,7 @@ function startDiePointer(ev, die) {
 
   const onCancel = () => cleanup();
 
+  activeDragCleanup = cleanup;
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onCancel);
@@ -645,6 +851,8 @@ async function handleResolveTurn() {
   const preview = getPreviewEvaluation(state);
   if (preview.placedCount === 0) return;
 
+  cancelActiveDrag();
+  dismissCoach();
   const myGen = runGeneration;
   state.resolving = true;
   state.combatLog = preview.linkCount > 0
@@ -667,9 +875,12 @@ async function handleResolveTurn() {
   if (pRes.poisonTick > 0) {
     renderer.triggerPoisonTick(pRes.poisonTick);
   }
+  if (pRes.enemyDefeated) {
+    renderer.triggerEnemyDefeat();
+  }
   renderAll();
 
-  const ok1 = await waitGameMs(400, myGen);
+  const ok1 = await waitGameMs(380, myGen);
   if (!ok1) return;
 
   if (pRes.enemyDefeated) {
@@ -695,7 +906,7 @@ async function handleResolveTurn() {
   }
   renderAll();
 
-  const ok2 = await waitGameMs(400, myGen);
+  const ok2 = await waitGameMs(380, myGen);
   if (!ok2) return;
 
   state.resolving = false;
@@ -709,87 +920,109 @@ async function handleResolveTurn() {
 
   // 3. 下一回合
   startPlayerTurn(state);
+  rerollAnimToken++;
   renderAll();
 }
 
 function handleRestart() {
+  cancelActiveDrag();
   runGeneration++;
   renderer.resetFx();
+  lastRenderedScore = 0;
   startNewRun(state, state.difficulty);
+  rerollAnimToken++;
+  triggerBattleEntryBanner(true);
   sound.playReroll();
   renderAll();
 }
 
-// 事件绑定
+// 事件绑定（点击后主动释放按钮焦点，避免键盘空格/回车与鼠标混用时重复触发）
+function blurAfter(fn) {
+  return (ev) => {
+    if (ev.currentTarget && typeof ev.currentTarget.blur === 'function') {
+      ev.currentTarget.blur();
+    }
+    fn(ev);
+  };
+}
+
 dom.diffPicker.addEventListener('click', (ev) => {
   const btn = ev.target.closest('.diff-btn');
   if (!btn || !btn.dataset.diff) return;
+  btn.blur();
   setDifficulty(state, btn.dataset.diff);
   sound.playSelect();
   renderAll();
 });
 
-dom.btnStart.addEventListener('click', handleRestart);
-dom.btnRestartTop.addEventListener('click', handleRestart);
-dom.btnPauseRestart.addEventListener('click', handleRestart);
-dom.btnPlayAgain.addEventListener('click', handleRestart);
+dom.btnStart.addEventListener('click', blurAfter(handleRestart));
+dom.btnRestartTop.addEventListener('click', blurAfter(handleRestart));
+dom.btnPauseRestart.addEventListener('click', blurAfter(handleRestart));
+dom.btnPlayAgain.addEventListener('click', blurAfter(handleRestart));
 
-dom.btnPause.addEventListener('click', () => togglePause());
-dom.btnResume.addEventListener('click', () => togglePause(false));
-dom.btnMute.addEventListener('click', toggleMute);
-dom.btnPauseMute.addEventListener('click', toggleMute);
+dom.btnPause.addEventListener('click', blurAfter(() => togglePause()));
+dom.btnResume.addEventListener('click', blurAfter(() => togglePause(false)));
+dom.btnMute.addEventListener('click', blurAfter(toggleMute));
+dom.btnPauseMute.addEventListener('click', blurAfter(toggleMute));
 
-dom.btnGuide.addEventListener('click', openGuide);
-dom.btnStartGuide.addEventListener('click', openGuide);
-dom.btnPauseGuide.addEventListener('click', openGuide);
-dom.btnCloseGuide.addEventListener('click', closeGuide);
+dom.btnGuide.addEventListener('click', blurAfter(openGuide));
+dom.btnStartGuide.addEventListener('click', blurAfter(openGuide));
+dom.btnPauseGuide.addEventListener('click', blurAfter(openGuide));
+dom.btnCloseGuide.addEventListener('click', blurAfter(closeGuide));
 
-dom.btnDismissCoach.addEventListener('click', () => {
+dom.btnDismissCoach.addEventListener('click', blurAfter(() => {
   dismissCoach();
   renderAll();
-});
+}));
 
-dom.btnReroll.addEventListener('click', () => {
+dom.btnReroll.addEventListener('click', blurAfter(() => {
   if (rerollUnplacedDice(state)) {
+    rerollAnimToken++;
     sound.playReroll();
     renderAll();
   }
-});
+}));
 
-dom.btnResolve.addEventListener('click', handleResolveTurn);
+dom.btnResolve.addEventListener('click', blurAfter(handleResolveTurn));
 
-dom.btnSkipReward.addEventListener('click', () => {
+dom.btnSkipReward.addEventListener('click', blurAfter(() => {
   if (state.screen !== 'reward' || state.paused || state.showGuide) return;
   state.pendingSlate = null;
-  advanceToNextBattle(state);
+  const adv = advanceToNextBattle(state);
   renderer.resetFx();
+  triggerBattleEntryBanner(adv.floorChanged);
   sound.playSelect();
   renderAll();
-});
+}));
 
-dom.btnCancelInstall.addEventListener('click', () => {
+dom.btnCancelInstall.addEventListener('click', blurAfter(() => {
   if (!state.pendingSlate) return;
   state.pendingSlate = null;
   renderAll();
-});
+}));
 
-// 切后台 / 失焦自动暂停
+// 切后台 / 失焦自动暂停并清理拖拽状态
 document.addEventListener('visibilitychange', () => {
+  cancelActiveDrag();
   if (document.hidden && (state.screen === 'battle' || state.screen === 'reward')) {
     togglePause(true);
   }
 });
 
 window.addEventListener('blur', () => {
+  cancelActiveDrag();
   if (state.screen === 'battle' || state.screen === 'reward') {
     togglePause(true);
   }
 });
 
-// 键盘操控
+// 键盘操控（兼容战斗、奖励三选一、石板安装、暂停、规则）
 window.addEventListener('keydown', (ev) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(ev.code)) {
     ev.preventDefault();
+  }
+  if (ev.repeat && (ev.code === 'Enter' || ev.code === 'Space' || ev.code === 'KeyP' || ev.code === 'Escape')) {
+    return;
   }
 
   if (ev.code === 'KeyM') {
@@ -810,6 +1043,12 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
 
+  if (ev.code === 'Escape' && state.pendingSlate) {
+    state.pendingSlate = null;
+    renderAll();
+    return;
+  }
+
   if (ev.code === 'KeyP' || ev.code === 'Escape') {
     if (state.screen === 'battle' || state.screen === 'reward') {
       togglePause();
@@ -827,6 +1066,26 @@ window.addEventListener('keydown', (ev) => {
     handleRestart();
     return;
   }
+
+  // 奖励界面键盘 1-3 快捷选择 / 石板安装模式光标移动与确认
+  if (state.screen === 'reward') {
+    if (state.pendingSlate) {
+      const r = Math.floor(state.cursorCell / 3);
+      const c = state.cursorCell % 3;
+      if (ev.code === 'ArrowUp' || ev.code === 'KeyW') { state.cursorCell = ((r + 2) % 3) * 3 + c; renderAll(); }
+      else if (ev.code === 'ArrowDown' || ev.code === 'KeyS') { state.cursorCell = ((r + 1) % 3) * 3 + c; renderAll(); }
+      else if (ev.code === 'ArrowLeft' || ev.code === 'KeyA') { state.cursorCell = r * 3 + ((c + 2) % 3); renderAll(); }
+      else if (ev.code === 'ArrowRight' || ev.code === 'KeyD') { state.cursorCell = r * 3 + ((c + 1) % 3); renderAll(); }
+      else if (ev.code === 'Enter' || ev.code === 'Space') { handleCellClick(state.cursorCell); }
+      return;
+    }
+    if (ev.key >= '1' && ev.key <= '3') {
+      const choice = state.rewardChoices[Number(ev.key) - 1];
+      if (choice) handleRewardPick(choice);
+    }
+    return;
+  }
+
   if (state.screen !== 'battle' || state.resolving) return;
 
   if (ev.key >= '1' && ev.key <= '5') {
@@ -854,6 +1113,7 @@ window.addEventListener('keydown', (ev) => {
     renderAll();
   } else if (ev.code === 'KeyR') {
     if (rerollUnplacedDice(state)) {
+      rerollAnimToken++;
       sound.playReroll();
       renderAll();
     }
@@ -865,9 +1125,9 @@ window.addEventListener('keydown', (ev) => {
   } else if (ev.code === 'Enter' || ev.code === 'Space') {
     if (state.selectedDieId && state.board[state.cursorCell]) {
       placeDieAtCell(state, state.selectedDieId, state.cursorCell);
+      lastPlacedCell = state.cursorCell;
       const nextEval = getPreviewEvaluation(state);
       sound.playPlace(nextEval.linkCount);
-      if (nextEval.linkCount > 0) dismissCoach();
       renderAll();
     } else if (currentPreview.placedCount > 0) {
       handleResolveTurn();
@@ -875,22 +1135,31 @@ window.addEventListener('keydown', (ev) => {
   }
 });
 
-// 渲染循环（暂停时停止逻辑更新，保留渲染）
+// 主渲染循环（性能预算：零每帧强制重排，dt 钳制，暂停停逻辑保留渲染）
 let lastTime = performance.now();
 function loop(now) {
-  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  const rawDelta = Math.max(0, now - lastTime);
+  const dt = Math.min(rawDelta / 1000, 0.05);
   lastTime = now;
-  renderer.resize();
+
+  if (!document.hidden && rawDelta > 0 && rawDelta < 500) {
+    perfStats.deltas.push(rawDelta);
+    if (perfStats.deltas.length > 90) perfStats.deltas.shift();
+    if (rawDelta > 50) perfStats.longFrames++;
+  }
+
+  renderer.resize(false);
   if (!state.paused && !state.showGuide) {
-    renderer.update(dt);
+    renderer.update(dt, state);
   }
   renderer.render(state, currentPreview);
   requestAnimationFrame(loop);
 }
 
-window.addEventListener('resize', () => renderer.resize());
+window.addEventListener('resize', () => renderer.markResize());
+window.addEventListener('orientationchange', () => renderer.markResize());
 
-// 只读状态接口（供本地验收脚本检查）
+// 只读状态与性能遥测接口（供自动化验收脚本检查）
 window.__DICE_DELVE__ = {
   getState: () => ({
     version: GAME_CONFIG.version,
@@ -900,6 +1169,7 @@ window.__DICE_DELVE__ = {
     paused: state.paused,
     muted: sound.isMuted(),
     showGuide: state.showGuide,
+    coachDismissed: state.coachDismissed,
     floor: state.floor,
     battleIndex: state.battleIndex,
     turn: state.turn,
@@ -911,8 +1181,24 @@ window.__DICE_DELVE__ = {
     linkCount: currentPreview.linkCount,
     placedCount: currentPreview.placedCount,
     resolving: state.resolving,
+    hasPendingSlate: !!state.pendingSlate,
+    dragGhosts: document.querySelectorAll('.drag-ghost').length,
   }),
+  getPerf: () => {
+    const arr = perfStats.deltas;
+    if (!arr.length) return { avgFps: 0, minFps: 0, maxFrameMs: 0, longFrames: perfStats.longFrames, samples: 0 };
+    const avgMs = arr.reduce((a, b) => a + b, 0) / arr.length;
+    const maxMs = Math.max(...arr);
+    return {
+      avgFps: Number((1000 / Math.max(1, avgMs)).toFixed(1)),
+      minFps: Number((1000 / Math.max(1, maxMs)).toFixed(1)),
+      maxFrameMs: Number(maxMs.toFixed(1)),
+      longFrames: perfStats.longFrames,
+      samples: arr.length,
+    };
+  },
 };
 
+renderer.resize(true);
 renderAll();
 requestAnimationFrame(loop);
