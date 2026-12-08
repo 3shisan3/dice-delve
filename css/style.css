@@ -140,6 +140,12 @@ button:disabled {
   border-color: rgba(248, 113, 113, 0.3);
 }
 
+.hud-pill.ver {
+  color: var(--muted);
+  font-size: 10.5px;
+  padding: 2px 6px;
+}
+
 .hud-actions {
   display: flex;
   align-items: center;
@@ -1196,7 +1202,8 @@ button:disabled {
     padding: 2px 6px;
     font-size: 11px;
   }
-  .hud-pill.turn {
+  .hud-pill.turn,
+  .hud-pill.ver {
     display: none;
   }
   .icon-btn {

@@ -107,8 +107,12 @@ const dom = {
 const renderer = new ArenaRenderer(dom.arenaCanvas);
 let currentPreview = getPreviewEvaluation(state);
 
+const hudVersionEl = document.getElementById('hudVersion');
 if (dom.versionBadge) {
   dom.versionBadge.textContent = `v${GAME_CONFIG.version}`;
+}
+if (hudVersionEl) {
+  hudVersionEl.textContent = `v${GAME_CONFIG.version}`;
 }
 
 function cancelActiveDrag() {

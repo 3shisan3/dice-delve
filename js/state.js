@@ -3,7 +3,7 @@ import { DIFFICULTIES, FLOORS, RELICS, SLATES, createStarterBoard } from './data
 import { evaluateBoard } from './synergy.js';
 
 export const GAME_CONFIG = {
-  version: '0.3.0-p2',
+  version: '1.0.0',
   maxFloors: 3, // 三层地牢共 15 场战斗
   baseDiceCount: 4,
   saveKey: 'dd_save_v1',
