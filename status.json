@@ -1,13 +1,18 @@
 {
   "id": "dice-delve",
   "name": "骰子地牢",
-  "phase": "P2",
-  "milestone": "完成 P0 可玩骨架与 P1 完整循环（三层15战、三档难度、最高分持久化、暂停静音、WebAudio音效与新手引导）",
+  "version": "1.0.0",
+  "phase": "done",
+  "milestone": "完成 P2（真实CC0像素与音频素材、390×844/844×390全量触屏打通、60fps性能预算、三步引导与边界加固）与 P3 发布归档（v1.0.0、完整README、4张宣传截图、线上200桌面与移动端回归全过）",
   "repo": "https://github.com/3shisan3/dice-delve",
   "url": "https://3shisan3.github.io/dice-delve/",
   "deploy_status": "ok",
-  "next_step": "P2 打磨与移动端：完成 390×844 与 844×390 全量触屏打通一局、30fps 性能预算、视觉动效与边界异常加固",
+  "next_step": "已归档上线（v1.0.0）；按 10.2 进入 30 天维护周期，下次例行巡检 2027-01-07",
   "blocked": false,
   "blocked_reason": "",
-  "updated_at": "2026-12-08T00:56:10+08:00"
+  "maintenance": {
+    "last_check": "2026-12-08",
+    "next_review": "2027-01-07"
+  },
+  "updated_at": "2026-12-08T12:58:00+08:00"
 }
